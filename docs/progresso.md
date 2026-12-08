@@ -4,8 +4,8 @@
 
 - **Marco:** M1 — Coletor local (M0 concluído em 2026-10-29, PR #7)
 - **Início do projeto:** 2026-10-12 (decisão da fase 07)
-- **Estudo:** 2026-10-12 a 2026-12-13 (rastreador; endereço em `CLAUDE.local.md`)
-- **Última leitura do rastreador:** 2026-11-02 — tópicos 1 a 4 **dominados** (liberados em 17/10, 18/10, 22/10 e 24/10); tópicos 5 a 13 "não iniciado".
+- **Estudo:** 2026-10-12 a 2027-03-27, replanejado em 2026-12-07 depois da pausa (rastreador; endereço em `CLAUDE.local.md`). M1 previsto até 2026-12-16; v1.0 prevista para 2027-04-10.
+- **Última leitura do rastreador:** 2026-12-07 — tópicos 1 a 4 **dominados** (liberados em 17/10, 18/10, 22/10 e 24/10; revisão de memória em 07/12 com 18/20); tópicos 5 a 13 "não iniciado".
 - **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; coletor v1 de um endpoint (0.1.1); comando `python -m coletor.diretorio`; 95 testes sem rede. Próximo: A2.2 (medir todas as instituições de 1 família a partir do cache); ADR-006 dos indicadores no A2.3.
 
 ## M0 — checklist do "pronto"
@@ -58,12 +58,19 @@ Saídas da V-03 e da V-06, para não se perderem até o M1 (decisão final no AD
 
 - V-01: região de origem irreversível (escolha: Vinhedo). "Out of host capacity" pode atrasar o M3 em até 14 dias (gatilho do plano B). VM parada por 7 dias pode ser recuperada pela Oracle; por isso a VM só é criada perto do M3.
 - V-02: bloqueio de IP de **nuvem** (não só estrangeiro) é uma Hipótese nova; se confirmada, afeta o coletor 24/7.
-- Janela de 90 dias: com a coleta 24/7 prevista para meados de novembro, a janela só completa em meados de fevereiro; a v1.0 declara a janela parcial.
+- Janela de 90 dias: com a coleta 24/7 prevista para fevereiro de 2027 (a partir de 01/02, depois da pausa de novembro), a janela só completa em maio; a v1.0 declara a janela parcial.
 - Fontes oficiais que mudam (termos do Portal, página Referência da wiki): reconferir versão e data antes de publicar resultados.
 
 ## Diário
 
 Entradas curtas, mais recente no topo: data · o que foi feito · o que ficou · próximo passo · tópicos usados.
+
+### 2026-12-08
+- **Feito:** retomada depois da pausa de 2026-11-03 a 2026-12-06 (férias e processos seletivos). Revisão de memória dos tópicos 1 a 4 no rastreador (07/12, 18/20; ponto fraco reincidente: `assert` comparando o dicionário inteiro com uma string). Releitura do ADR-004, do ADR-005, de `coletor.py` e de `diretorio.py`; 95 testes sem rede verdes. O PR do A2.1 já estava mergeado (#14, 2026-11-02). Cronograma replanejado: M1 até 2026-12-16, estudo até 2027-03-27, v1.0 prevista para 2027-04-10.
+- **Autoria:** entrada escrita pelo Claude do chat de estudo, a pedido da pessoa desenvolvedora.
+- **Ficou:** A2.2. Pendências da auditoria de 2026-10-30: `UnicodeError` de host malformado e `ValueError` de URL sem `/vN/` escapam sem registro (A2.2); resposta com gzip apesar do `identity` vira `corpo_invalido` falso e `coletor_versao` não marca código sem commit (A2.3). Decidir o que o ciclo faz com uma lista velha no cache (`validada_em`, ADR-004).
+- **Próximo passo:** A2.2 — laço pelas 53 URLs a partir do cache, começando pelo teste "uma instituição falha e as outras continuam".
+- **Tópicos usados:** nenhum código; revisão dos tópicos 1 a 4.
 
 ### 2026-11-02
 - **Feito:** A2.1, adiantado em 1 dia — comando separado `python -m coletor.diretorio` (`coletor/diretorio.py`): até 3 tentativas com pausas de 5 s e 10 s, só em falha que pode passar sozinha; cache atômico com lista, `ETag` e `validada_em`; registro em `data/diretorio/consultas.jsonl`. ADR-004 e ADR-005 aceitos. Lista real: sem paginação, 105 organizações; em `personal-loans`, 54 entradas para 53 URLs, nenhuma compartilhada entre organizações, nenhum host só com IPv6 e 40 de 45 hosts com mais de um IPv4 (dicionário, pontos 5 e 8). 53 testes novos, 95 no total. O pente fino achou 2 bugs, corrigidos com um teste que falhava antes: JSON fundo derrubava o comando sem registro ao gravar; corpo fora de UTF-8 era aceito com o texto corrompido. 4 consultas reais ao Diretório para validar (o `304` real funcionou).
