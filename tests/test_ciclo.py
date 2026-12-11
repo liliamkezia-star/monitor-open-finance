@@ -1,0 +1,221 @@
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from datetime import datetime, timezone
+from pathlib import Path
+
+from coletor import ciclo
+
+URL_A = "https://a.com.br/open-banking/opendata-loans/v1/personal-loans"
+URL_B = "https://b.com.br/open-banking/opendata-loans/v1/personal-loans"
+URL_C = "https://c.com.br/open-banking/opendata-loans/v1/personal-loans"
+RESPOSTA_200 = b"HTTP/1.1 200 OK\r\n\r\n{}"
+
+
+def organizacao(org_id, *urls, status="Active", status_recurso="Active"):
+    """Uma organização no formato da lista do Diretório, só com os campos que o ciclo lê."""
+    return {
+        "OrganisationId": org_id,
+        "OrganisationName": f"Banco {org_id}",
+        "Status": status,
+        "AuthorisationServers": [{
+            "ApiResources": [{
+                "Status": status_recurso,
+                "ApiVersion": "1.1.0",
+                "ApiDiscoveryEndpoints": [{"ApiEndpoint": url} for url in urls],
+            }],
+        }],
+    }
+
+
+class TestExtrairAlvos(unittest.TestCase):
+
+    def test_uma_url_por_alvo_em_ordem(self):
+        lista = [organizacao("org-c", URL_C), organizacao("org-a", URL_A + "/")]
+        alvos = ciclo.extrair_alvos(lista)
+
+        self.assertEqual([alvo["url"] for alvo in alvos], [URL_A, URL_C])  # sem a barra final
+        self.assertEqual(alvos[0], {
+            "instituicao_id": "org-a", "instituicao_nome": "Banco org-a",
+            "familia": "opendata-loans", "rota": "/personal-loans",
+            "url": URL_A, "versao_api": "1.1.0",
+        })
+
+    def test_url_repetida_mede_uma_vez_com_a_primeira_organizacao(self):
+        # Ponto 5: no cache real, uma URL aparece duas vezes na mesma organização
+        lista = [organizacao("org-1", URL_A, URL_A), organizacao("org-2", URL_A)]
+        alvos = ciclo.extrair_alvos(lista)
+
+        self.assertEqual(len(alvos), 1)
+        self.assertEqual(alvos[0]["instituicao_id"], "org-1")
+
+    def test_so_organizacao_e_recurso_ativos(self):
+        lista = [
+            organizacao("inativa", URL_A, status="Withdrawn"),
+            organizacao("recurso-inativo", URL_B, status_recurso="Inactive"),
+            organizacao("ativa", URL_C),
+        ]
+        self.assertEqual([alvo["url"] for alvo in ciclo.extrair_alvos(lista)], [URL_C])
+
+    def test_so_a_rota_e_a_familia_pedidas(self):
+        lista = [organizacao(
+            "org",
+            "https://a.com.br/open-banking/opendata-loans/v1/business-loans",  # outra rota
+            "https://a.com.br/open-banking/opendata-outra/v1/personal-loans",  # outra família
+            URL_A,
+        )]
+        self.assertEqual([alvo["url"] for alvo in ciclo.extrair_alvos(lista)], [URL_A])
+
+    def test_itens_fora_do_formato_sao_pulados_sem_derrubar(self):
+        # A lista vem da rede: só a raiz e o OrganisationId foram validados (ADR-004)
+        boa = organizacao("org", URL_A)
+        lista = [
+            {"OrganisationId": "x", "Status": "Active", "AuthorisationServers": "texto"},
+            {"OrganisationId": "y", "Status": "Active", "AuthorisationServers": [None, 1]},
+            {"OrganisationId": "z", "Status": "Active", "AuthorisationServers": [
+                {"ApiResources": [{"Status": "Active",
+                                   "ApiDiscoveryEndpoints": [{"ApiEndpoint": 42}, "url"]}]}]},
+            boa,
+        ]
+        self.assertEqual([alvo["url"] for alvo in ciclo.extrair_alvos(lista)], [URL_A])
+
+
+def alvo(url):
+    return {"instituicao_id": "org", "instituicao_nome": None, "familia": "opendata-loans",
+            "rota": "/personal-loans", "url": url, "versao_api": "1.1.0"}
+
+
+def rede_sucesso(inicio):
+    return {
+        "inicio_utc": inicio, "categoria": None, "fase_falha": None,
+        "erro_tipo": None, "erro_detalhe": None,
+        "tempo_total_ms": 500.0, "tempo_decorrido_ms": 500.5,
+        "tempo_dns_ms": 1.0, "tempo_tcp_ms": 2.0, "tempo_tls_ms": 3.0,
+        "tempo_primeiro_byte_ms": 400.0, "tempo_download_ms": 94.0,
+    }
+
+
+class TestMedirCiclo(unittest.TestCase):
+    # Campos lidos com registro["campo"], nunca .get(): nome errado tem que quebrar o teste
+
+    INICIO_CICLO = datetime(2026, 12, 11, 12, 14, 30, tzinfo=timezone.utc)
+
+    def rodar(self, alvos, medir):
+        self.saida = io.StringIO()
+        self.pausas = []
+        return ciclo.medir_ciclo(
+            alvos, 1, None, "0.2.0+teste", self.INICIO_CICLO, '"etag-1"', self.saida,
+            medir=medir, dormir=self.pausas.append, mostrar=lambda texto: None,
+        )
+
+    def test_uma_instituicao_falha_e_as_outras_continuam(self):
+        # A falha é um bug que ninguém previu, não uma falha de rede já tratada
+        def medir(url, ctx, prazo_s):
+            if url == URL_B:
+                raise KeyError("campo que não existe")
+            return RESPOSTA_200, rede_sucesso(datetime.now(timezone.utc))
+
+        registros = self.rodar([alvo(URL_A), alvo(URL_B), alvo(URL_C)], medir)
+
+        self.assertEqual([r["categoria"] for r in registros],
+                         ["sucesso", "erro_coletor", "sucesso"])
+        falha = registros[1]
+        self.assertEqual(falha["url"], URL_B)
+        self.assertEqual(falha["erro_tipo"], "KeyError")
+        self.assertIn("campo que não existe", falha["erro_detalhe"])
+        self.assertIsNone(falha["status"])
+        self.assertIsNone(falha["tempo_total_ms"])
+        self.assertIsNotNone(falha["tempo_decorrido_ms"])
+        # mesmo formato do sucesso: nenhum campo some (dicionário, seção 1)
+        self.assertListEqual(list(falha.keys()), list(registros[0].keys()))
+
+    def test_cada_registro_vira_uma_linha_json(self):
+        def medir(url, ctx, prazo_s):
+            return None, {**rede_sucesso(datetime.now(timezone.utc)), "categoria": "timeout",
+                          "fase_falha": "tcp", "tempo_total_ms": None}
+
+        registros = self.rodar([alvo(URL_A), alvo(URL_B)], medir)
+
+        linhas = self.saida.getvalue().splitlines()
+        self.assertEqual([json.loads(linha) for linha in linhas], registros)
+
+    def test_pausa_so_entre_duas_medicoes(self):
+        medidas = []
+
+        def medir(url, ctx, prazo_s):
+            medidas.append(len(self.pausas))  # quantas pausas já houve antes desta medição
+            return RESPOSTA_200, rede_sucesso(datetime.now(timezone.utc))
+
+        self.rodar([alvo(URL_A), alvo(URL_B), alvo(URL_C)], medir)
+
+        self.assertEqual(self.pausas, [ciclo.PAUSA_S, ciclo.PAUSA_S])
+        self.assertEqual(medidas, [0, 1, 2])  # nenhuma pausa antes da primeira nem depois da última
+
+    def test_mesmo_ciclo_utc_mesmo_depois_da_virada(self):
+        # O ciclo começou às 12:14:30; a segunda medição já passa das 12:15
+        instantes = iter([
+            datetime(2026, 12, 11, 12, 14, 59, tzinfo=timezone.utc),
+            datetime(2026, 12, 11, 12, 15, 1, tzinfo=timezone.utc),
+        ])
+
+        def medir(url, ctx, prazo_s):
+            return RESPOSTA_200, rede_sucesso(next(instantes))
+
+        registros = self.rodar([alvo(URL_A), alvo(URL_B)], medir)
+
+        self.assertEqual([r["ciclo_utc"] for r in registros],
+                         ["2026-12-11T12:00:00Z", "2026-12-11T12:00:00Z"])
+        self.assertEqual(registros[1]["timestamp_utc"], "2026-12-11T12:15:01.000Z")
+
+    def test_etag_da_lista_vai_em_cada_registro(self):
+        def medir(url, ctx, prazo_s):
+            raise RuntimeError("qualquer")
+
+        registros = self.rodar([alvo(URL_A)], medir)
+        self.assertEqual(registros[0]["diretorio_etag"], '"etag-1"')
+
+    def test_url_sem_versao_e_medida_com_versao_major_nulo(self):
+        url = "https://a.com.br/open-banking/opendata-loans/personal-loans"
+
+        def medir(url, ctx, prazo_s):
+            return RESPOSTA_200, rede_sucesso(datetime.now(timezone.utc))
+
+        registros = self.rodar([alvo(url)], medir)
+        self.assertEqual(registros[0]["categoria"], "sucesso")
+        self.assertIsNone(registros[0]["versao_major"])
+
+
+class TestMainSemLista(unittest.TestCase):
+
+    def rodar_main(self, conteudo_cache):
+        with tempfile.TemporaryDirectory() as pasta:
+            caminho = Path(pasta) / "participantes.json"
+            if conteudo_cache is not None:
+                caminho.write_text(conteudo_cache, encoding="utf-8")
+            erro = io.StringIO()
+            with redirect_stderr(erro):
+                codigo = ciclo.main(["--origem", "1"], caminho_cache=caminho)
+        return codigo, erro.getvalue()
+
+    def test_sem_cache_sai_com_1_sem_medir(self):
+        codigo, erro = self.rodar_main(None)
+        self.assertEqual(codigo, 1)
+        self.assertIn("o arquivo não existe", erro)
+
+    def test_cache_invalido_sai_com_1_e_diz_o_motivo(self):
+        codigo, erro = self.rodar_main('{"etag": null, "validada_em": "ontem", "lista": []}')
+        self.assertEqual(codigo, 1)
+        self.assertIn("validada_em não é uma data ISO 8601", erro)
+
+    def test_lista_sem_a_rota_sai_com_1(self):
+        cache = {"etag": None, "validada_em": "2026-12-11T00:00:00Z",
+                 "lista": [organizacao("org", "https://a.com.br/opendata-loans/v1/outra")]}
+        codigo, erro = self.rodar_main(json.dumps(cache))
+        self.assertEqual(codigo, 1)
+        self.assertIn("nenhuma URL", erro)
+
+
+if __name__ == "__main__":
+    unittest.main()
