@@ -1,0 +1,164 @@
+"""Ciclo de medições (M1, bloco A2.2): mede uma vez cada URL de uma rota, em todas as
+instituições da lista do Diretório em cache.
+
+Uso:
+    python -m coletor.diretorio          # 1 vez por dia: grava o cache (ADR-004)
+    python -m coletor.ciclo --origem 1   # um ciclo
+
+Ainda sem a grade de 15 min (A2.5): cada execução é um ciclo.
+O ciclo só lê o cache e nunca chama o Diretório (ADR-004, decisão 1).
+Sai com 0 se mediu e com 1 se não há o que medir.
+"""
+
+import argparse
+import json
+import sys
+import time
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+
+from coletor import coletor
+from coletor.diretorio import ARQUIVO_CACHE, ler_cache
+
+FAMILIA = "opendata-loans"
+ROTA = "/personal-loans"
+PAUSA_S = 1  # entre duas medições do ciclo (ADR-002, decisão 2)
+# só avisa: a lista velha continua sendo medida (dicionário, ponto 14)
+IDADE_AVISO_LISTA = timedelta(days=2)
+
+
+def so_objetos(valor):
+    """Os itens que são objetos, se `valor` for lista. A lista vem da rede: nada é garantido."""
+    if not isinstance(valor, list):
+        return []
+    return [item for item in valor if isinstance(item, dict)]
+
+
+def extrair_alvos(lista, familia=FAMILIA, rota=ROTA):
+    """Um alvo por URL distinta da rota, só de organizações e recursos ativos (regra da V-02).
+
+    Quando a mesma URL aparece mais de uma vez, fica a primeira (dicionário, ponto 5).
+    Ordem por URL, para duas origens seguirem a mesma sequência.
+    """
+    alvos = {}
+    for org in so_objetos(lista):
+        if org.get("Status") != "Active":
+            continue
+        for servidor in so_objetos(org.get("AuthorisationServers")):
+            for recurso in so_objetos(servidor.get("ApiResources")):
+                if recurso.get("Status") != "Active":
+                    continue
+                for endpoint in so_objetos(recurso.get("ApiDiscoveryEndpoints")):
+                    url = endpoint.get("ApiEndpoint")
+                    if not isinstance(url, str):
+                        continue
+                    url = url.rstrip("/")
+                    if f"/{familia}/" in url and url.endswith(rota) and url not in alvos:
+                        alvos[url] = {
+                            "instituicao_id": org["OrganisationId"],
+                            "instituicao_nome": org.get("OrganisationName"),
+                            "familia": familia,
+                            "rota": rota,
+                            "url": url,
+                            "versao_api": recurso.get("ApiVersion"),
+                        }
+    return sorted(alvos.values(), key=lambda alvo: alvo["url"])
+
+
+def medir_um(alvo, origem, ctx, coletor_versao, inicio_ciclo, diretorio_etag, prazo_s, medir):
+    """Mede um alvo e devolve o registro. Nunca lança Exception.
+
+    Um erro que ninguém previu vira registro `erro_coletor` (dicionário, seção 1.3):
+    um bug numa instituição não pode parar a medição das outras.
+    """
+    inicio = datetime.now(timezone.utc)
+    t_inicio = time.perf_counter()
+    try:
+        resposta, rede = medir(alvo["url"], ctx, prazo_s)
+        return coletor.montar_registro(alvo, origem, resposta, rede, coletor_versao,
+                                       inicio_ciclo, diretorio_etag)
+    # largo de propósito: é a rede de segurança do laço (A2.2)
+    except Exception as erro:
+        rede = dict.fromkeys((
+            "fase_falha", "tempo_total_ms", "tempo_dns_ms", "tempo_tcp_ms",
+            "tempo_tls_ms", "tempo_primeiro_byte_ms", "tempo_download_ms",
+        ))
+        rede.update({
+            "inicio_utc": inicio,
+            "categoria": "erro_coletor",
+            "erro_tipo": type(erro).__name__,
+            "erro_detalhe": str(erro)[:300],
+            "tempo_decorrido_ms": coletor.ms(t_inicio, time.perf_counter()),
+        })
+        return coletor.montar_registro(alvo, origem, None, rede, coletor_versao,
+                                       inicio_ciclo, diretorio_etag)
+
+
+def medir_ciclo(alvos, origem, ctx, coletor_versao, inicio_ciclo, diretorio_etag, saida,
+                prazo_s=coletor.PRAZO_S, medir=coletor.medir_requisicao,
+                dormir=time.sleep, mostrar=print):
+    """Mede os alvos em sequência, com pausa só entre duas medições, e devolve os registros.
+
+    Cada linha é gravada e descarregada assim que fica pronta: se o processo cair no
+    meio, o que já foi medido fica no arquivo. `medir`, `dormir` e `mostrar` existem
+    para os testes sem rede.
+    """
+    registros = []
+    for posicao, alvo in enumerate(alvos, start=1):
+        if posicao > 1:
+            dormir(PAUSA_S)
+        registro = medir_um(alvo, origem, ctx, coletor_versao, inicio_ciclo,
+                            diretorio_etag, prazo_s, medir)
+        saida.write(json.dumps(registro, ensure_ascii=False) + "\n")
+        saida.flush()
+        registros.append(registro)
+        mostrar(f"[{posicao}/{len(alvos)}] {registro['categoria']:<14} {alvo['url']}")
+    return registros
+
+
+def main(argv=None, caminho_cache=ARQUIVO_CACHE):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--origem", type=int, choices=[1, 2, 3], required=True,
+                        help="1 = residencial no Brasil, 2 = nuvem no Brasil, 3 = exterior")
+    parser.add_argument("--prazo", type=float, default=coletor.PRAZO_S,
+                        help="prazo total em segundos (só para testar o timeout à mão)")
+    args = parser.parse_args(argv)
+
+    cache = ler_cache(caminho_cache)
+    if cache["lista"] is None:
+        motivo = cache["problema"] or "o arquivo não existe"
+        print(f"sem lista válida no cache ({motivo}); rode python -m coletor.diretorio",
+              file=sys.stderr)
+        return 1
+
+    inicio_ciclo = datetime.now(timezone.utc)
+    idade = inicio_ciclo - datetime.fromisoformat(cache["validada_em"])
+    if idade > IDADE_AVISO_LISTA:
+        print(f"aviso: a lista do Diretório foi validada em {cache['validada_em']}, "
+              f"há {idade.days} dias; rode python -m coletor.diretorio", file=sys.stderr)
+
+    alvos = extrair_alvos(cache["lista"])
+    if not alvos:
+        print(f"nenhuma URL de {FAMILIA}{ROTA} na lista em cache", file=sys.stderr)
+        return 1
+
+    # fora do relógio das medições: carregar as raízes leva alguns milissegundos
+    ctx = coletor.criar_contexto_tls(coletor.RAIZ_ICP, coletor.RAIZ_ICP_SHA256)
+    coletor_versao = coletor.versao_do_coletor()
+
+    coletor.PASTA_SAIDA.mkdir(parents=True, exist_ok=True)
+    caminho = coletor.PASTA_SAIDA / f"{inicio_ciclo:%Y-%m-%d}.jsonl"  # um arquivo por dia UTC
+    # newline="\n": no Windows o modo texto gravaria CRLF (dicionário: fim de linha LF)
+    with caminho.open("a", encoding="utf-8", newline="\n") as saida:
+        registros = medir_ciclo(alvos, args.origem, ctx, coletor_versao, inicio_ciclo,
+                                cache["etag"], saida, args.prazo)
+
+    contagem = Counter(registro["categoria"] for registro in registros)
+    print(f"\n{len(registros)} medições -> {caminho}")
+    for categoria, total in contagem.most_common():
+        print(f"{categoria:<14} {total}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

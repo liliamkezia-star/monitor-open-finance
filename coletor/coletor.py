@@ -1,14 +1,12 @@
-"""Coletor v1 (M1, bloco A1.4): mede uma vez um endpoint e grava um registro.
+"""Medição de um endpoint: rede por fases e montagem do registro.
 
-Uso:
-    python coletor/coletor.py --origem 1
+Quem percorre as instituições é coletor/ciclo.py (A2.2): python -m coletor.ciclo --origem 1
 
 Formato do registro: docs/dicionario-de-dados.md (seção 1).
 Prazo e fases: ADR-003. Ciclos de 15 min em UTC: ADR-002.
 Sem retentativa e sem guardar o corpo da resposta.
 """
 
-import argparse
 import hashlib
 import json
 import re
@@ -25,7 +23,7 @@ from zoneinfo import ZoneInfo
 import certifi
 
 ESQUEMA_VERSAO = 1
-COLETOR_VERSAO = "0.1.1"
+COLETOR_VERSAO = "0.2.0"
 PRAZO_S = 15  # prazo total de relógio, do DNS ao último byte (ADR-003, decisão 1)
 USER_AGENT = (
     "monitor-open-finance/0.1 "
@@ -39,17 +37,6 @@ PASTA_SAIDA = RAIZ_REPO / "data" / "medicoes"
 # SHA-256 do certificado em DER, não do arquivo, para não depender do fim de linha.
 RAIZ_ICP = RAIZ_REPO / "scripts" / "certificados" / "icp-brasil-raiz-v10.crt"
 RAIZ_ICP_SHA256 = "6e0bff069a26994c15de2c4888cc54af84882e5495b7fbf66be9ccffec7489f6"
-
-# v1: um endpoint fixo, que deu sucesso nas duas rodadas da V-02.
-# A lista vinda do Diretório entra no A2.1.
-ALVO = {
-    "instituicao_id": "9294c0e8-ab01-5614-942d-97f261fe3454",
-    "instituicao_nome": "CREFISA S.A. CFI",
-    "familia": "opendata-loans",
-    "rota": "/personal-loans",
-    "url": "https://acp.crefisa.com.br/open-banking/opendata-loans/v1/personal-loans",
-    "versao_api": "1.1.0",
-}
 
 
 class RespostaMalformada(Exception):
@@ -113,6 +100,9 @@ def medir_requisicao(url, ctx, prazo_s=PRAZO_S):
     """
     partes = urllib.parse.urlsplit(url)
     host = partes.hostname
+    # a URL vem do Diretório: sem host, o getaddrinfo(None) mediria a própria máquina
+    if partes.scheme != "https" or not host:
+        raise ValueError(f"URL não é https com host: {url[:200]}")
     porta = partes.port or 443
     host_cabecalho = host if porta == 443 else f"{host}:{porta}"
     caminho = partes.path or "/"
@@ -211,8 +201,10 @@ def medir_requisicao(url, ctx, prazo_s=PRAZO_S):
         resultado["fase_falha"] = fase
         resultado["erro_tipo"] = type(erro).__name__
         resultado["erro_detalhe"] = str(erro)[:300]
-    # inclui falha de DNS (gaierror), conexão recusada, SSLError e resposta vazia
-    except OSError as erro:
+    # inclui falha de DNS (gaierror), conexão recusada, SSLError e resposta vazia.
+    # UnicodeError: nome que não vira nome DNS (ex.: rótulo vazio em "a..b"), lançado
+    # pelo codec idna no getaddrinfo, ainda na fase dns
+    except (OSError, UnicodeError) as erro:
         resultado["categoria"] = "falha_conexao"
         resultado["fase_falha"] = fase
         resultado["erro_tipo"] = type(erro).__name__
@@ -343,10 +335,10 @@ def ciclo_de(instante):
 
 
 def versao_major_de(url):
-    achado = re.search(r"/v(\d+)/", url)
-    if achado is None:
-        raise ValueError(f"URL sem /vN/ no caminho: {url}")  # ponto 4 do dicionário
-    return int(achado.group(1))
+    """Versão major do caminho da URL, ou None se ele não tiver /vN/ (dicionário, ponto 4)."""
+    # só no caminho (não na query) e só [0-9]: \d aceitaria dígitos como "٣"
+    achado = re.search(r"/v([0-9]+)/", urllib.parse.urlsplit(url).path)
+    return None if achado is None else int(achado.group(1))
 
 
 def versao_do_coletor():
@@ -363,13 +355,19 @@ def versao_do_coletor():
     return f"{COLETOR_VERSAO}+{saida.stdout.strip()}"
 
 
-def montar_registro(alvo, origem, resposta, rede, coletor_versao):
-    """Monta o registro completo, na ordem do dicionário de dados (seção 1)."""
+def montar_registro(alvo, origem, resposta, rede, coletor_versao,
+                    inicio_ciclo=None, diretorio_etag=None):
+    """Monta o registro completo, na ordem do dicionário de dados (seção 1).
+
+    `inicio_ciclo` é o instante em que o ciclo começou: todas as medições do ciclo
+    ficam com o mesmo `ciclo_utc`, mesmo as que passam da virada dos 15 min.
+    Sem ele, vale o início da própria medição.
+    """
     inicio = rede["inicio_utc"]
     registro = {
         # 1.1 Quando e de onde
         "esquema_versao": ESQUEMA_VERSAO,
-        "ciclo_utc": formatar_utc(ciclo_de(inicio), timespec="seconds"),
+        "ciclo_utc": formatar_utc(ciclo_de(inicio_ciclo or inicio), timespec="seconds"),
         "timestamp_utc": formatar_utc(inicio),
         "timestamp_brasilia": inicio.astimezone(FUSO_BRASILIA).isoformat(timespec="milliseconds"),
         "origem": origem,
@@ -382,7 +380,7 @@ def montar_registro(alvo, origem, resposta, rede, coletor_versao):
         "url": alvo["url"],
         "versao_api": alvo["versao_api"],
         "versao_major": versao_major_de(alvo["url"]),
-        "diretorio_etag": None,  # o Diretório entra no A2.1
+        "diretorio_etag": diretorio_etag,
         # 1.3 Resultado
         "categoria": rede["categoria"],
         "status": None,
@@ -437,31 +435,3 @@ def montar_registro(alvo, origem, resposta, rede, coletor_versao):
     registro["categoria"] = categoria
     return registro
 
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--origem", type=int, choices=[1, 2, 3], required=True,
-                        help="1 = residencial no Brasil, 2 = nuvem no Brasil, 3 = exterior")
-    parser.add_argument("--prazo", type=float, default=PRAZO_S,
-                        help="prazo total em segundos (só para testar o timeout à mão)")
-    args = parser.parse_args()
-
-    # fora do relógio da medição: carregar as raízes leva alguns milissegundos
-    ctx = criar_contexto_tls(RAIZ_ICP, RAIZ_ICP_SHA256)
-    coletor_versao = versao_do_coletor()
-
-    resposta, rede = medir_requisicao(ALVO["url"], ctx, args.prazo)
-    registro = montar_registro(ALVO, args.origem, resposta, rede, coletor_versao)
-
-    PASTA_SAIDA.mkdir(parents=True, exist_ok=True)
-    caminho = PASTA_SAIDA / f"{registro['ciclo_utc'][:10]}.jsonl"  # um arquivo por dia UTC
-    # newline="\n": no Windows o modo texto gravaria CRLF (dicionário: fim de linha LF)
-    with caminho.open("a", encoding="utf-8", newline="\n") as saida:
-        saida.write(json.dumps(registro, ensure_ascii=False) + "\n")
-
-    print(f"{registro['timestamp_utc']} {registro['categoria']:<14} "
-          f"status={registro['status']} total_ms={registro['tempo_total_ms']} -> {caminho}")
-
-
-if __name__ == "__main__":
-    main()
