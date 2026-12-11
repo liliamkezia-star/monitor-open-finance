@@ -3,6 +3,16 @@ import unittest
 from datetime import datetime, timezone
 from coletor import coletor
 
+# Endpoint do coletor v1 (A1.4), que deu sucesso nas duas rodadas da V-02
+ALVO = {
+    "instituicao_id": "9294c0e8-ab01-5614-942d-97f261fe3454",
+    "instituicao_nome": "CREFISA S.A. CFI",
+    "familia": "opendata-loans",
+    "rota": "/personal-loans",
+    "url": "https://acp.crefisa.com.br/open-banking/opendata-loans/v1/personal-loans",
+    "versao_api": "1.1.0",
+}
+
 
 class TestCategoriaDoStatus(unittest.TestCase):
 
@@ -341,22 +351,44 @@ class TestVersaoMajorDe(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertEqual(coletor.versao_major_de(url), versao_esperada)
 
-    def test_excecoes(self):
+    def test_sem_versao_no_caminho_da_none(self):
+        # Desde o A2.2 a URL vem do Diretório: sem /vN/ a medição acontece com versao_major nulo
         casos = [
             "https://api.banco.com.br/opendata-loans/personal-loans",  # Sem versão
-            "https://api.banco.com.br/opendata-loans/v1"               # Sem a barra no final (a regex exige /vN/)
+            "https://api.banco.com.br/opendata-loans/v1",              # Sem a barra no final (a regex exige /vN/)
+            "https://api.banco.com.br/personal-loans?x=/v1/",          # /vN/ só na query
+            "https://api.banco.com.br/open-banking/v٣/recurso",   # dígito não ASCII ("٣")
         ]
         for url in casos:
             with self.subTest(url=url):
-                with self.assertRaisesRegex(ValueError, "URL sem /vN/ no caminho"):
-                    coletor.versao_major_de(url)
+                self.assertIsNone(coletor.versao_major_de(url))
+
+
+class TestMedirRequisicaoSemRede(unittest.TestCase):
+    # Casos que terminam antes de qualquer pacote sair da máquina
+
+    def test_host_malformado_vira_falha_conexao_na_fase_dns(self):
+        # Rótulo vazio: o codec idna lança UnicodeError, que antes escapava sem registro
+        resposta, rede = coletor.medir_requisicao("https://a..b.com.br/v1/x", ctx=None)
+        self.assertIsNone(resposta)
+        self.assertEqual(rede["categoria"], "falha_conexao")
+        self.assertEqual(rede["fase_falha"], "dns")
+        self.assertEqual(rede["erro_tipo"], "UnicodeError")
+        self.assertIsNotNone(rede["tempo_decorrido_ms"])
+
+    def test_url_sem_https_ou_sem_host_e_recusada(self):
+        # Sem host, o getaddrinfo(None) resolveria a própria máquina
+        for url in ("http://banco.com.br/v1/x", "https:///v1/x"):
+            with self.subTest(url=url):
+                with self.assertRaisesRegex(ValueError, "não é https com host"):
+                    coletor.medir_requisicao(url, ctx=None)
 
 
 class TestMontarRegistro(unittest.TestCase):
     # Campos lidos com registro["campo"], nunca .get(): nome errado tem que quebrar o teste
 
     def setUp(self):
-        self.alvo = coletor.ALVO
+        self.alvo = ALVO
         self.versao = "0.1.0+teste"
 
     def rede_ok(self, **mudancas):
