@@ -6,7 +6,7 @@
 - **Início do projeto:** 2026-10-12 (decisão da fase 07)
 - **Estudo:** 2026-10-12 a 2027-03-27, replanejado em 2026-12-07 depois da pausa (rastreador; endereço em `CLAUDE.local.md`). M1 previsto até 2026-12-16; v1.0 prevista para 2027-04-10.
 - **Última leitura do rastreador:** 2026-12-07 — tópicos 1 a 4 **dominados** (liberados em 17/10, 18/10, 22/10 e 24/10; revisão de memória em 07/12 com 18/20); tópicos 5 a 13 "não iniciado".
-- **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; coletor v1 de um endpoint (0.1.1); comando `python -m coletor.diretorio`; 95 testes sem rede. Próximo: A2.2 (medir todas as instituições de 1 família a partir do cache); ADR-006 dos indicadores no A2.3.
+- **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; comando `python -m coletor.diretorio`; ciclo `python -m coletor.ciclo` (coletor 0.2.0), que mede as 53 URLs de `personal-loans` a partir do cache; 111 testes sem rede. Próximo: A2.3 (pendências do registro) e ADR-006 dos indicadores.
 
 ## M0 — checklist do "pronto"
 
@@ -64,6 +64,13 @@ Saídas da V-03 e da V-06, para não se perderem até o M1 (decisão final no AD
 ## Diário
 
 Entradas curtas, mais recente no topo: data · o que foi feito · o que ficou · próximo passo · tópicos usados.
+
+### 2026-12-11
+- **Feito:** A2.2 — ciclo de medições (`coletor/ciclo.py`, `python -m coletor.ciclo --origem 1`): lê o cache do Diretório, mede cada URL distinta de `opendata-loans/personal-loans` uma vez (regra da V-02; 53 URLs de 42 organizações no cache de 02/11), em sequência, com pausa de 1 s só entre duas medições, o mesmo `ciclo_utc` para o ciclo inteiro e o `diretorio_etag` preenchido. Pendências da auditoria de 30/10 resolvidas: o `UnicodeError` de host malformado virou `falha_conexao` na fase `dns`, e uma URL sem `/vN/` é medida com `versao_major` nulo (ponto 4). Rede de segurança do laço: um erro inesperado vira a categoria nova `erro_coletor` e as outras instituições continuam (ponto 15). Lista velha no cache: o ciclo mede e avisa acima de 2 dias (ponto 14). Coletor 0.2.0. 16 testes novos, 111 no total, entre eles "uma instituição falha e as outras continuam".
+- **Autoria:** o Claude escreveu o código, os testes e o dicionário; a pessoa desenvolvedora decidiu `erro_coletor`, `versao_major` nulo e a regra da lista velha, e revisou e aprovou tudo.
+- **Ficou:** rodar um ciclo real (o cache do Diretório é de 2026-11-02; atualizar antes); no ADR-006, decidir que `erro_coletor` não conta nos indicadores; A2.3 (gzip, pontos 12 e 13, `coletor_versao` sem marca de código sem commit).
+- **Próximo passo:** A2.3 e ADR-006.
+- **Tópicos usados:** 1 (registro no mesmo formato para sucesso e falha; uma falha não para as outras) e 3 (testes sem rede com dublês de `medir`, `dormir` e `mostrar`).
 
 ### 2026-12-08
 - **Feito:** retomada depois da pausa de 2026-11-03 a 2026-12-06 (férias e processos seletivos). Revisão de memória dos tópicos 1 a 4 no rastreador (07/12, 18/20; ponto fraco reincidente: `assert` comparando o dicionário inteiro com uma string). Releitura do ADR-004, do ADR-005, de `coletor.py` e de `diretorio.py`; 95 testes sem rede verdes. O PR do A2.1 já estava mergeado (#14, 2026-11-02). Cronograma replanejado: M1 até 2026-12-16, estudo até 2027-03-27, v1.0 prevista para 2027-04-10.
