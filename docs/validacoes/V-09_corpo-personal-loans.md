@@ -1,0 +1,128 @@
+# V-09 — O corpo de `personal-loans` traz taxas preenchidas, coerentes e que mudam?
+
+- **Status:** Em andamento (proposta aprovada e critérios fixados em 2026-12-12; coleta de 14/12 a 20/12)
+- **Prioridade:** Média
+- **Etapa / marco afetado:** M1 (coletor), ADR-006 (indicadores), M6 (conformidade); possível mudança de rumo depois da v1.0
+- **Origem da pendência:** chat de estudo, 11 e 12/12/2026; `docs/dicionario-de-dados.md`, seção 3, linha "O corpo **não** é guardado", e "Riscos", ponto 3 (a conformidade do M6 exige o corpo)
+
+## Pergunta
+
+Em 7 dias de coleta, guardando o corpo de `GET /personal-loans` das 53 URLs do cache:
+
+1. Que fração das respostas 200 traz `interestRates` preenchido e coerente?
+2. Em que escala vem a taxa (ex.: 0,02 ou 2,0; ao mês ou ao ano)? Dá para decidir a escala?
+3. Que versão as instituições servem de fato, comparada com a declarada no Diretório?
+4. O conteúdo de `data` muda entre dias?
+5. Quanto ocupa guardar o corpo (por dia, comprimido)?
+
+## Por que importa
+
+- O rumo em estudo troca a manchete de "monitor de disponibilidade" para "confiabilidade dos dados abertos de crédito", mantendo todo o código. Só faz sentido se as taxas vierem preenchidas e legíveis. — **Opinião** (da pessoa desenvolvedora, ainda não decidida)
+- Uma página de status gratuita e com tráfego real (Cumbuca, mai/2026) reduz o diferencial da disponibilidade sozinha. — **Não reconferido nesta sessão** (pesquisa do chat de estudo, 11 e 12/12)
+- O dicionário diz hoje que o corpo não é guardado. Isso foi decidido por economia e porque a conformidade ficou para o M6. Esta validação dá os números para decidir no ADR (guardar ou não, e como).
+
+## O que já se sabe (antes de coletar)
+
+| Afirmação | Fonte | Rótulo |
+|---|---|---|
+| Um ciclo real em 2026-12-11T17:45Z teve 53/53 `sucesso`. Somados, os corpos dão 281.414 bytes sem compressão (mínimo 798, mediana 2.217, máximo 39.965). | `data/medicoes/2026-12-11.jsonl`, campos `categoria` e `corpo_bytes` | Evidência (n = 1 ciclo) |
+| Nesse ciclo, 45 URLs declaram `1.1.0` e 8 declaram `1.0.1`. | mesmo arquivo, campo `versao_api` | Evidência (n = 1 ciclo) |
+| A contradição "Diretório declara 1.1.0 × `openapi` só vai até 1.0.1" **já está registrada**. A 1.1.0 está em repositórios por família (`api-opendata-loans`, tag `1.1.0`, commit `bce8d25`, SHA-256 fixado). | `docs/especificacoes/VERSOES.md`, nota de 2026-10-18 | Fato (2026-10-18) |
+| Ainda falta confirmar que esses repositórios são a fonte oficial da 1.1.0. | `VERSOES.md`, `[VALIDAR]` | Pendente |
+| O coletor já grava `corpo_bytes` e `corpo_sha256` em cada medição, mas não o corpo. | `coletor/coletor.py`; dicionário, seção 3 | Fato |
+| O hash do corpo inteiro pode mudar sem o conteúdo mudar (data e hora dentro do corpo). | dicionário, linha `corpo_sha256` | Hipótese (testada aqui, pergunta 4) |
+| Campos de `personal-loans` na 1.0.1: `type`; `interestRates[]` (`referentialRateIndexer`, `rate`, `minimumRate`, `maximumRate`, `applications[]` com 4 faixas, cada uma com `indexer.rate` e `customers.rate`); `fees.services[].prices[]` com 4 itens; `requiredWarranties[]`; `termsConditions` | chat de estudo, a partir de `swagger-apis/opendata-loans/1.0.1.yml` | **Não reconferido nesta sessão**: conferir contra o arquivo fixado e contra a 1.1.0, que é a versão de 45 URLs |
+| Portabilidade de crédito via Open Finance (Res. Conjunta CMN/BCB 15/2025) | chat de estudo | `[VALIDAR]` (texto não lido) |
+
+**Inferência:** só com o que já existe, a pergunta 5 está quase respondida. Duas coletas por dia dão cerca de 560 KB por dia sem compressão, ou cerca de 4 MB em 7 dias. Com gzip, deve ficar bem menos (não medido).
+
+## Como verificar
+
+### Coleta: nenhuma requisição a mais
+
+- **Proposta:** o corpo vem **da mesma requisição do ciclo**. Uma opção nova no ciclo (`--guardar-corpo`, nome a decidir) grava o corpo de cada medição 2xx num arquivo separado das medições.
+  - Arquivo por dia: `data/validacoes/V-09/AAAA-MM-DD.jsonl.gz`, fora do git (`data/` já está no `.gitignore`).
+  - Uma linha por medição: `ciclo_utc`, `url`, `corpo_sha256` (o mesmo do registro de medição, para ligar os dois) e o corpo.
+- **Por quê:** guardar o corpo não exige requisição nova. A taxa por endpoint continua a do ADR-002 (1 requisição por ciclo, sem retentativa), com o mesmo `User-Agent` e o mesmo tratamento de 429. — **Inferência**
+- **Frequência:** 2 ciclos por dia, rodados à mão (ex.: um de manhã e um à noite, horário de Brasília), durante 7 dias, num total de 14 ciclos. Os dias e horários sem coleta ficam registrados como lacuna.
+- **Antes do primeiro ciclo:** atualizar o cache do Diretório (`python -m coletor.diretorio`; o cache é de 02/11).
+- **`Accept-Encoding: identity` continua** (dicionário, ponto 9). A compressão é só no disco, feita pelo `gzip` da biblioteca padrão. Não depende do A2.3.
+  - Sinergia com o A2.3: os corpos guardados mostram se alguma instituição manda gzip mesmo com `identity`, que é o caso do A2.3.
+- **Paginação:** **não seguir** `links.next` nesta validação. Cada página a mais seria uma requisição fora do ADR-002.
+  - Só registrar quantas respostas indicam mais de uma página (`links.next` ou `meta.totalPages`, nomes a conferir na especificação).
+  - Se houver, seguir a paginação vira decisão de ADR.
+
+### O que olhar (análise depois dos 7 dias)
+
+| Pergunta | Medida | Observação |
+|---|---|---|
+| 1 | % de URLs com 200 que têm pelo menos um item de `data[]` com `interestRates` não vazio, por dia | Contar à parte o "200 com `data` vazio" |
+| 1 | Coerência: `minimumRate` ≤ `maximumRate`; 4 faixas em `applications`; soma de `customers.rate` perto de 100% | As regras exatas vêm da especificação, conferida antes da análise |
+| 2 | Distribuição de `rate` por URL (faixa de valores) e se dá para separar 0,02 de 2,0 | O que `rate` significa (unidade e período) tem de sair do texto da especificação, não de suposição |
+| 3 | Versão no caminho (`/vN/`) e no Diretório × campos presentes no corpo; conformidade básica com o esquema da versão declarada | Conformidade "básica" = campos obrigatórios e tipos. A validação completa é o M6. |
+| 4 | Mudança de hash de `data` **normalizado** entre dias (sem `meta` e `links`), por URL | Testa a Hipótese do dicionário. O hash do corpo inteiro também é mostrado, para comparar. |
+| 5 | Bytes por dia, com e sem gzip | |
+
+Toda tabela de resultado mostra origem (1, residencial), período, número de ciclos e de URLs (CLAUDE.md, seção 4).
+
+### O que NÃO fazer
+
+- Nenhuma requisição além do ciclo; nenhuma paginação; nenhuma retentativa.
+- Não publicar corpos nem trechos deles no repositório. Só números agregados entram em `docs/`.
+- Não comparar instituições com linguagem de juízo ("cobra caro", "errou"). Usar "do ponto de vista deste monitor" e "indício de" (CLAUDE.md, seção 4).
+
+## Critérios de decisão (fixados em 2026-12-12, antes da coleta)
+
+Decididos pela pessoa desenvolvedora em 2026-12-12, antes do primeiro ciclo. **Não mudam depois de ver os dados.**
+
+**Unidade de contagem:** URL com resposta 200 em cada ciclo, não instituição. Uma organização pode ter mais de uma URL.
+
+**Taxa válida:** a URL tem pelo menos um item de `data[]` com `interestRates` não vazio, e esse item passa nas regras de coerência da pergunta 1 (ex.: `minimumRate` ≤ `maximumRate`). As regras exatas saem da especificação da versão declarada, conferida **antes** da análise. Uma taxa preenchida que não passa nessas regras não conta.
+
+**Medida que decide:** % de URLs com resposta 200 que têm taxa válida, somando os 14 ciclos.
+
+| Resultado | Condição | O que acontece |
+|---|---|---|
+| **Seguir** | ≥ 70% | O rumo "confiabilidade dos dados de crédito" vai para um ADR. Guardar o corpo entra no coletor. O M6 ganha as regras de negócio. |
+| **Reduzir** | ≥ 40% e < 70% | Sem manchete nova. O M6 publica a taxa de preenchimento e de coerência como achado. Histórico de taxas (SCD2) e cruzamento com o Copom ficam fora. |
+| **Cortar** | < 40% | Segue o plano da v1.0 como está. O resultado fica registrado como achado ("indício de dados de taxa pouco preenchidos"). |
+
+**Só observação, sem entrar na decisão:**
+- **Estabilidade:** o resultado se repete dia a dia? Mostrar o % por dia.
+- **Escala:** em quantas URLs dá para decidir a escala da taxa?
+- **SCD2 e frescor:** se `data` não mudar em ≥ 90% das URLs nos 7 dias, o histórico de taxas fica para depois, e o frescor (há quanto tempo o dado não muda) vira o achado. Uma semana pode ser curta demais para concluir isso.
+- **Tamanho:** bem abaixo de 1 GB por ano por família, com gzip, guardar não é problema. Se passar disso, o ADR decide guardar só `data` normalizado ou uma amostra.
+
+## Impacto no cronograma
+
+- **O M6 já está dentro da v1.0** (CLAUDE.md, seção 10: M6 vem antes do M7 e do M10). O que seria novo está **fora da v1.0** até um ADR: as regras de negócio além do esquema, o SCD2, o cruzamento com o Copom e o histórico do Diretório.
+- **Custo da validação:** 1 tarefa pequena de código (a opção no ciclo e testes sem rede), 14 rodadas manuais de cerca de 2 minutos e 1 sessão de análise depois dos 7 dias.
+- **Calendário escolhido em 2026-12-12: opção A.**
+  - Código depois do A2.3 e antes de 14/12.
+  - Coleta de 14/12 a 20/12; análise em 21/12.
+  - O M1 deve atrasar cerca de 1 dia (de 18/12 para 19/12). — **Inferência**
+  - Descartada: opção B (coleta de 21/12 a 27/12, depois do M1), por cair no Natal, com mais risco de lacuna nas rodadas manuais.
+- **Código da opção nova no ciclo:** escrito pela pessoa desenvolvedora; Claude como mentor e revisor (CLAUDE.md, seção 6).
+- O M2 não é afetado. Os arquivos `.jsonl.gz` são evidência da validação, não o Parquet do M2, e não usam o Tópico 6.
+- **Data da v1.0:** 2027-04-17, do replanejamento de 2026-12-11 (decisão da pessoa desenvolvedora em 2026-12-12; `progresso.md` atualizado).
+
+## Riscos e limitações
+
+- A taxa publicada é a **taxa de mercado por faixa**, não uma oferta individual. Nenhum resultado pode sugerir "quanto alguém pagaria". — **Inferência**, a conferir no texto da especificação.
+- Comparação entre bancos: só linguagem de observação (CLAUDE.md, seção 4).
+- Dados públicos de instituições, sem dados de pessoas. A LGPD não deve se aplicar. — **Inferência**
+- 14 ciclos, 1 origem, 7 dias: é uma amostra pequena. Os resultados são Evidência, não Fato.
+- As rodadas manuais podem falhar (computador desligado). A lacuna é registrada e nunca preenchida depois.
+- A especificação 1.1.0 está em outro repositório, ainda `[VALIDAR]` como fonte oficial. A conformidade básica da pergunta 3 depende disso.
+
+## Execução
+- **Data:** —
+- **Quem:** —
+- **Fonte(s):** —
+- **O que foi feito:** —
+
+## Resultado
+— (pendente)
+
+## Efeito no projeto
+— (pendente; ver "Critérios de decisão")
