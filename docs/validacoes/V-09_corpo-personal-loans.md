@@ -62,6 +62,7 @@ Em 7 dias de coleta, guardando o corpo de `GET /personal-loans` das 53 URLs do c
 | 3 | Versão no caminho (`/vN/`) e no Diretório × campos presentes no corpo; conformidade básica com o esquema da versão declarada | Conformidade "básica" = campos obrigatórios e tipos. A validação completa é o M6. |
 | 4 | Mudança de hash de `data` **normalizado** entre dias (sem `meta` e `links`), por URL | Testa a Hipótese do dicionário. O hash do corpo inteiro também é mostrado, para comparar. |
 | 5 | Bytes por dia, com e sem gzip | |
+| — | Corpos que não são UTF-8 (ex.: UTF-16) e respostas com `content_encoding` preenchido | Respondem ao ponto 12 e ao ponto 16 do dicionário (A2.3) |
 
 Toda tabela de resultado mostra origem (1, residencial), período, número de ciclos e de URLs (CLAUDE.md, seção 4).
 

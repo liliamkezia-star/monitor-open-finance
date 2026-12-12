@@ -378,17 +378,30 @@ def versao_major_de(url):
 
 
 def versao_do_coletor():
-    """Versão + commit curto, para separar séries se o método mudar."""
-    try:
-        saida = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
+    """Versão + commit curto, para separar séries se o método mudar.
+
+    Ganha "-dirty" quando o pacote coletor/ tem mudança sem commit: o mesmo commit
+    com código diferente não pode parecer a mesma série (dicionário, coletor_versao).
+    """
+    def git(*argumentos):
+        return subprocess.run(
+            ["git", *argumentos],
             cwd=RAIZ_REPO, capture_output=True, text=True, timeout=5,
         )
+
+    try:
+        commit = git("rev-parse", "--short", "HEAD")
+        if commit.returncode != 0:
+            return COLETOR_VERSAO
+        # só coletor/: mudar docs/ não muda o método; arquivo novo (não ignorado) conta
+        mudancas = git("status", "--porcelain", "--", "coletor")
     except (OSError, subprocess.TimeoutExpired):
         return COLETOR_VERSAO
-    if saida.returncode != 0:
-        return COLETOR_VERSAO
-    return f"{COLETOR_VERSAO}+{saida.stdout.strip()}"
+    versao = f"{COLETOR_VERSAO}+{commit.stdout.strip()}"
+    # status que falha também marca: na dúvida, não afirmar que o código é o do commit
+    if mudancas.returncode != 0 or mudancas.stdout.strip():
+        versao += "-dirty"
+    return versao
 
 
 def montar_registro(alvo, origem, resposta, rede, coletor_versao,

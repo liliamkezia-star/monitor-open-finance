@@ -634,5 +634,46 @@ class TestMontarRegistro(unittest.TestCase):
         self.assertEqual(reg_sucesso["timestamp_brasilia"], "2026-10-31T09:14:59.999-03:00")
 
 
+
+class TestVersaoDoColetor(unittest.TestCase):
+    # Sem git de verdade: subprocess.run devolve respostas prontas, na ordem das chamadas
+
+    def rodar(self, *respostas):
+        with mock.patch.object(coletor.subprocess, "run", side_effect=list(respostas)) as run:
+            versao = coletor.versao_do_coletor()
+        return versao, run
+
+    def git(self, saida="", codigo=0):
+        return coletor.subprocess.CompletedProcess(args=[], returncode=codigo, stdout=saida)
+
+    def test_codigo_igual_ao_commit(self):
+        versao, run = self.rodar(self.git("abc1234\n"), self.git(""))
+        self.assertEqual(versao, f"{coletor.COLETOR_VERSAO}+abc1234")
+        # só o pacote coletor/ conta: mudar docs/ não muda o método de medição
+        self.assertEqual(run.call_args_list[1].args[0][-2:], ["--", "coletor"])
+
+    def test_mudanca_sem_commit_marca_dirty(self):
+        for saida in (" M coletor/coletor.py\n", "?? coletor/novo.py\n"):
+            with self.subTest(saida=saida):
+                versao, _ = self.rodar(self.git("abc1234\n"), self.git(saida))
+                self.assertEqual(versao, f"{coletor.COLETOR_VERSAO}+abc1234-dirty")
+
+    def test_status_que_falha_tambem_marca_dirty(self):
+        # Na dúvida, o registro não afirma que o código rodado é o do commit
+        versao, _ = self.rodar(self.git("abc1234\n"), self.git("", codigo=128))
+        self.assertEqual(versao, f"{coletor.COLETOR_VERSAO}+abc1234-dirty")
+
+    def test_sem_git_fica_so_a_versao(self):
+        casos = [
+            [self.git("", codigo=128)],              # fora de um repositório
+            [FileNotFoundError("git")],              # git não instalado
+            [coletor.subprocess.TimeoutExpired("git", 5)],
+        ]
+        for respostas in casos:
+            with self.subTest(primeira=type(respostas[0]).__name__):
+                versao, _ = self.rodar(*respostas)
+                self.assertEqual(versao, coletor.COLETOR_VERSAO)
+
+
 if __name__ == "__main__":
     unittest.main()
