@@ -41,11 +41,11 @@ Em 7 dias de coleta, guardando o corpo de `GET /personal-loans` das 53 URLs do c
 ### Coleta: nenhuma requisição a mais
 
 - **Proposta:** o corpo vem **da mesma requisição do ciclo**. Uma opção nova no ciclo (`--guardar-corpo`, nome a decidir) grava o corpo de cada medição 2xx num arquivo separado das medições.
-  - Arquivo por dia: `data/validacoes/V-09/AAAA-MM-DD.jsonl.gz`, fora do git (`data/` já está no `.gitignore`).
+  - Arquivo por ciclo: `data/validacoes/V-09/AAAA-MM-DDTHHMMSSZ.jsonl.gz`, com o início do ciclo em UTC, fora do git (`data/` já está no `.gitignore`).
   - Uma linha por medição que tem corpo (registro com `corpo_sha256`, de qualquer status): `ciclo_utc`, `origem`, `url`, `corpo_sha256` (o mesmo do registro de medição, para ligar os dois) e `corpo_b64`.
   - `corpo_b64` é o corpo **depois** do `chunked` e do gzip, em base64. O base64 guarda os bytes como vieram, mesmo fora de UTF-8, o que responde ao ponto 12 do dicionário.
   - Comando: `python -m coletor.ciclo --origem 1 --guardar-corpo`. Sem a opção, o ciclo não muda.
-  - Cada ciclo acrescenta um membro gzip ao arquivo do dia; o `gzip.open` lê todos em sequência. Um ciclo interrompido perde os corpos daquele ciclo, mas não as medições.
+  - Cada ciclo grava o próprio arquivo, e um arquivo que já existe nunca é sobrescrito. Um ciclo interrompido perde os corpos daquele ciclo, mas não as medições nem os outros ciclos. Até 2026-12-12 os ciclos acrescentavam ao arquivo do dia, e um ciclo interrompido deixava ilegível para o `gzip.open` tudo o que viesse depois dele (**Fato**, reproduzido em 2026-12-12 na auditoria do código); a mudança é anterior ao início da coleta.
 - **Por quê:** guardar o corpo não exige requisição nova. A taxa por endpoint continua a do ADR-002 (1 requisição por ciclo, sem retentativa), com o mesmo `User-Agent` e o mesmo tratamento de 429. — **Inferência**
 - **Frequência:** 2 ciclos por dia, rodados à mão (ex.: um de manhã e um à noite, horário de Brasília), durante 7 dias, num total de 14 ciclos. Os dias e horários sem coleta ficam registrados como lacuna.
 - **Antes do primeiro ciclo:** atualizar o cache do Diretório (`python -m coletor.diretorio`; o cache é de 02/11).

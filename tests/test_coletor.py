@@ -1,5 +1,9 @@
 import gzip
 import hashlib
+import socket
+import ssl
+import threading
+import time
 import unittest
 from unittest import mock
 from datetime import datetime, timezone
@@ -394,6 +398,144 @@ class TestMedirRequisicaoSemRede(unittest.TestCase):
                     coletor.medir_requisicao(url, ctx=None)
 
 
+class CtxSemTls:
+    """Faz o papel do contexto TLS: devolve o próprio socket, sem cifrar, ou lança `erro`."""
+
+    def __init__(self, erro=None):
+        self.erro = erro
+
+    def wrap_socket(self, sock, server_hostname):
+        if self.erro:
+            raise self.erro
+        return sock
+
+
+class SocketQueNaoConecta:
+    """Socket cujo connect estoura o timeout, como faria o settimeout de um socket real."""
+
+    def __init__(self, *argumentos):
+        self.timeouts = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *argumentos):
+        return False
+
+    def settimeout(self, segundos):
+        self.timeouts.append(segundos)
+
+    def connect(self, endereco):
+        raise TimeoutError("timed out")
+
+
+class TestMedirRequisicaoPrazo(unittest.TestCase):
+    # ADR-003, testes do M1: um prazo total, com a fase em que ele acabou.
+    # O servidor fica em 127.0.0.1 e o TLS é trocado por CtxSemTls: nada sai da máquina.
+    PRAZO = 0.5
+
+    def servidor(self, responder):
+        """Atende 1 conexão: lê o pedido e chama responder(conexao, fim). Devolve a URL."""
+        escuta = socket.create_server(("127.0.0.1", 0))
+        escuta.settimeout(5)  # não prende o teste se ninguém conectar
+        fim = threading.Event()
+
+        def atender():
+            try:
+                conexao, _ = escuta.accept()
+                with conexao:
+                    pedido = b""
+                    while b"\r\n\r\n" not in pedido:
+                        pedaco = conexao.recv(4096)
+                        if not pedaco:
+                            return
+                        pedido += pedaco
+                    responder(conexao, fim)
+            except OSError:  # o cliente desistiu e fechou
+                pass
+
+        thread = threading.Thread(target=atender, daemon=True)
+        thread.start()
+        # ordem inversa à do registro: avisa o servidor, fecha a escuta e só então espera
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(escuta.close)
+        self.addCleanup(fim.set)
+        porta = escuta.getsockname()[1]
+        return f"https://127.0.0.1:{porta}/open-banking/opendata-loans/v1/personal-loans"
+
+    def assert_timeout(self, rede, fase):
+        self.assertEqual(rede["categoria"], "timeout")
+        self.assertEqual(rede["fase_falha"], fase)
+        self.assertEqual(rede["erro_tipo"], "TimeoutError")
+        self.assertIsNone(rede["tempo_total_ms"])
+        # o prazo é total: termina perto dele, não muito depois
+        self.assertLess(rede["tempo_decorrido_ms"], self.PRAZO * 1000 + 1000)
+
+    def test_dns_lento_e_timeout_na_fase_dns(self):
+        # getaddrinfo ignora o settimeout; quem corta é o join da thread
+        with mock.patch.object(coletor.socket, "getaddrinfo",
+                               side_effect=lambda *argumentos: time.sleep(2)):
+            resposta, rede = coletor.medir_requisicao("https://banco.invalid/v1/x",
+                                                      CtxSemTls(), prazo_s=self.PRAZO)
+        self.assertIsNone(resposta)
+        self.assert_timeout(rede, "dns")
+
+    def test_conexao_lenta_e_timeout_na_fase_tcp(self):
+        sockets = []
+
+        def criar(*argumentos):
+            sockets.append(SocketQueNaoConecta())
+            return sockets[-1]
+
+        with mock.patch.object(coletor.socket, "socket", side_effect=criar):
+            resposta, rede = coletor.medir_requisicao("https://127.0.0.1/v1/x",
+                                                      CtxSemTls(), prazo_s=self.PRAZO)
+        self.assertIsNone(resposta)
+        self.assert_timeout(rede, "tcp")
+        self.assertIsNotNone(rede["tempo_dns_ms"])
+        # o connect recebeu só o que sobrava do prazo
+        self.assertLessEqual(sockets[0].timeouts[-1], self.PRAZO)
+
+    def test_falha_de_tls_e_falha_conexao_na_fase_tls(self):
+        url = self.servidor(lambda conexao, fim: fim.wait(5))
+        erro = ssl.SSLCertVerificationError("certificado não confere")
+        resposta, rede = coletor.medir_requisicao(url, CtxSemTls(erro), prazo_s=self.PRAZO)
+        self.assertIsNone(resposta)
+        self.assertEqual(rede["categoria"], "falha_conexao")
+        self.assertEqual(rede["fase_falha"], "tls")
+        self.assertEqual(rede["erro_tipo"], "SSLCertVerificationError")
+
+    def test_primeiro_byte_que_nao_chega_e_timeout_nessa_fase(self):
+        url = self.servidor(lambda conexao, fim: fim.wait(5))
+        resposta, rede = coletor.medir_requisicao(url, CtxSemTls(), prazo_s=self.PRAZO)
+        self.assertIsNone(resposta)
+        self.assert_timeout(rede, "primeiro_byte")
+        self.assertIsNotNone(rede["tempo_tls_ms"])
+        self.assertGreaterEqual(rede["tempo_decorrido_ms"], self.PRAZO * 1000 * 0.9)
+
+    def test_download_lento_estoura_o_prazo_total_sem_nenhuma_espera_longa(self):
+        # 1 byte a cada 50 ms: nenhum recv espera o prazo, mas a soma passa dele
+        def gotejar(conexao, fim):
+            conexao.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+            while not fim.wait(0.05):
+                conexao.sendall(b" ")
+
+        resposta, rede = coletor.medir_requisicao(self.servidor(gotejar), CtxSemTls(),
+                                                  prazo_s=self.PRAZO)
+        self.assertIsNone(resposta)
+        self.assert_timeout(rede, "download")
+
+    def test_resposta_completa_preenche_todas_as_fases(self):
+        url = self.servidor(lambda conexao, fim: conexao.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"))
+        resposta, rede = coletor.medir_requisicao(url, CtxSemTls(), prazo_s=self.PRAZO)
+        self.assertEqual(resposta, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+        self.assertIsNone(rede["categoria"])
+        for campo in ("tempo_total_ms", "tempo_dns_ms", "tempo_tcp_ms", "tempo_tls_ms",
+                      "tempo_primeiro_byte_ms", "tempo_download_ms"):
+            self.assertIsNotNone(rede[campo], campo)
+
+
 class TestMontarRegistro(unittest.TestCase):
     # Campos lidos com registro["campo"], nunca .get(): nome errado tem que quebrar o teste
 
@@ -580,18 +722,24 @@ class TestMontarRegistro(unittest.TestCase):
         self.assertEqual(registro["corpo_bytes"], 0)
         self.assertIsNone(registro["erro_tipo"])
 
-    def test_limite_do_corpo_descomprimido(self):
+    def test_limite_do_corpo_vale_com_e_sem_gzip(self):
         corpo = b'{"a":"' + b"x" * 90 + b'"}'  # 98 bytes
-        resposta = self.resposta(200, {"Content-Encoding": "gzip"}, gzip.compress(corpo))
+        # O mesmo JSON não pode ser sucesso sem compressão e corpo_invalido com gzip
+        respostas = {
+            "identity": self.resposta(200, {"Content-Length": len(corpo)}, corpo),
+            "gzip": self.resposta(200, {"Content-Encoding": "gzip"}, gzip.compress(corpo)),
+        }
         # O +1 da leitura separa "exatamente no limite" (aceito) de "1 byte acima" (recusado)
         for limite, categoria in ((len(corpo), "sucesso"), (len(corpo) - 1, "corpo_invalido")):
-            with self.subTest(limite=limite):
-                with mock.patch.object(coletor, "LIMITE_DESCOMPRIMIDO", limite):
-                    registro = coletor.montar_registro(self.alvo, 1, resposta, self.rede_ok(), self.versao)
+            for codificacao, resposta in respostas.items():
+                with self.subTest(limite=limite, codificacao=codificacao):
+                    with mock.patch.object(coletor, "LIMITE_DESCOMPRIMIDO", limite):
+                        registro = coletor.montar_registro(self.alvo, 1, resposta,
+                                                           self.rede_ok(), self.versao)
 
-                self.assertEqual(registro["categoria"], categoria)
-                if categoria == "corpo_invalido":
-                    self.assertIn("limite", registro["erro_detalhe"])
+                    self.assertEqual(registro["categoria"], categoria)
+                    if categoria == "corpo_invalido":
+                        self.assertIn("limite", registro["erro_detalhe"])
 
     def test_sem_content_encoding_ou_identity_passam_direto(self):
         corpo = b'{"ok": true}'

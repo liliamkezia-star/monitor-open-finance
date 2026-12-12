@@ -5,9 +5,10 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 from coletor import ciclo
 
@@ -261,6 +262,44 @@ class TestMainSemLista(unittest.TestCase):
         codigo, erro = self.rodar_main(json.dumps(cache))
         self.assertEqual(codigo, 1)
         self.assertIn("nenhuma URL", erro)
+
+
+class TestMainGuardarCorpo(unittest.TestCase):
+
+    def test_cada_ciclo_tem_o_proprio_arquivo_de_corpos(self):
+        # Um ciclo interrompido deixa um gzip sem o fim. Antes, o ciclo seguinte acrescentava
+        # ao mesmo arquivo do dia, e o gzip.open não lia mais nada depois do ponto quebrado.
+        def medir_ciclo(alvos, *argumentos, saida_corpos=None):
+            saida_corpos.write('{"corpo_b64": "e30="}\n')
+            return [{"categoria": "sucesso"}]
+
+        with tempfile.TemporaryDirectory() as pasta:
+            pasta = Path(pasta)
+            cache = pasta / "participantes.json"
+            cache.write_text(json.dumps({
+                "etag": None,
+                "validada_em": datetime.now(timezone.utc).isoformat(),
+                "lista": [organizacao("org", URL_A)],
+            }), encoding="utf-8")
+            corpos = pasta / "corpos"
+            corpos.mkdir()
+            # o arquivo do dia, no nome antigo, com um ciclo interrompido (sem o fim do gzip)
+            quebrado = corpos / f"{datetime.now(timezone.utc):%Y-%m-%d}.jsonl.gz"
+            quebrado.write_bytes(gzip.compress(b'{"x": 1}\n' * 1000)[:-30])
+
+            with mock.patch.object(ciclo, "PASTA_CORPOS", corpos), \
+                    mock.patch.object(ciclo.coletor, "PASTA_SAIDA", pasta / "medicoes"), \
+                    mock.patch.object(ciclo.coletor, "criar_contexto_tls", lambda *a: None), \
+                    mock.patch.object(ciclo.coletor, "versao_do_coletor", lambda: "teste"), \
+                    mock.patch.object(ciclo, "medir_ciclo", medir_ciclo), \
+                    redirect_stdout(io.StringIO()):
+                codigo = ciclo.main(["--origem", "1", "--guardar-corpo"], caminho_cache=cache)
+
+            novos = sorted(set(corpos.iterdir()) - {quebrado})
+            self.assertEqual(codigo, 0)
+            self.assertEqual(len(novos), 1)
+            with gzip.open(novos[0], "rt", encoding="utf-8") as arquivo:
+                self.assertEqual(arquivo.read(), '{"corpo_b64": "e30="}\n')
 
 
 if __name__ == "__main__":
