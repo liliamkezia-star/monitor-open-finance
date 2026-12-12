@@ -4,6 +4,7 @@ instituições da lista do Diretório em cache.
 Uso:
     python -m coletor.diretorio          # 1 vez por dia: grava o cache (ADR-004)
     python -m coletor.ciclo --origem 1   # um ciclo
+    python -m coletor.ciclo --origem 1 --guardar-corpo   # V-09: também grava os corpos
 
 Ainda sem a grade de 15 min (A2.5): cada execução é um ciclo.
 O ciclo só lê o cache e nunca chama o Diretório (ADR-004, decisão 1).
@@ -11,10 +12,13 @@ Sai com 0 se mediu e com 1 se não há o que medir.
 """
 
 import argparse
+import base64
+import gzip
 import json
 import sys
 import time
 from collections import Counter
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 from coletor import coletor
@@ -25,6 +29,7 @@ ROTA = "/personal-loans"
 PAUSA_S = 1  # entre duas medições do ciclo (ADR-002, decisão 2)
 # só avisa: a lista velha continua sendo medida (dicionário, ponto 14)
 IDADE_AVISO_LISTA = timedelta(days=2)
+PASTA_CORPOS = coletor.RAIZ_REPO / "data" / "validacoes" / "V-09"  # fora do git (data/)
 
 
 def so_objetos(valor):
@@ -65,18 +70,26 @@ def extrair_alvos(lista, familia=FAMILIA, rota=ROTA):
     return sorted(alvos.values(), key=lambda alvo: alvo["url"])
 
 
-def medir_um(alvo, origem, ctx, coletor_versao, inicio_ciclo, diretorio_etag, prazo_s, medir):
-    """Mede um alvo e devolve o registro. Nunca lança Exception.
+def medir_um(alvo, origem, ctx, coletor_versao, inicio_ciclo, diretorio_etag, prazo_s, medir,
+             guardar_corpo=False):
+    """Mede um alvo e devolve (registro, corpo). Nunca lança Exception.
 
     Um erro que ninguém previu vira registro `erro_coletor` (dicionário, seção 1.3):
     um bug numa instituição não pode parar a medição das outras.
+    `corpo` só vem com `guardar_corpo` (V-09) e quando o registro tem hash; senão, None.
     """
     inicio = datetime.now(timezone.utc)
     t_inicio = time.perf_counter()
     try:
         resposta, rede = medir(alvo["url"], ctx, prazo_s)
-        return coletor.montar_registro(alvo, origem, resposta, rede, coletor_versao,
-                                       inicio_ciclo, diretorio_etag)
+        registro = coletor.montar_registro(alvo, origem, resposta, rede, coletor_versao,
+                                           inicio_ciclo, diretorio_etag)
+        corpo = None
+        if guardar_corpo and registro["corpo_sha256"] is not None:
+            # mesma extração do montar_registro, sobre os mesmos bytes: o mesmo corpo do hash
+            _, cabecalhos, corpo_cru = coletor.separar_resposta(resposta)
+            corpo = coletor.extrair_corpo(cabecalhos, corpo_cru)
+        return registro, corpo
     # largo de propósito: é a rede de segurança do laço (A2.2)
     except Exception as erro:
         rede = dict.fromkeys((
@@ -91,26 +104,34 @@ def medir_um(alvo, origem, ctx, coletor_versao, inicio_ciclo, diretorio_etag, pr
             "tempo_decorrido_ms": coletor.ms(t_inicio, time.perf_counter()),
         })
         return coletor.montar_registro(alvo, origem, None, rede, coletor_versao,
-                                       inicio_ciclo, diretorio_etag)
+                                       inicio_ciclo, diretorio_etag), None
 
 
 def medir_ciclo(alvos, origem, ctx, coletor_versao, inicio_ciclo, diretorio_etag, saida,
                 prazo_s=coletor.PRAZO_S, medir=coletor.medir_requisicao,
-                dormir=time.sleep, mostrar=print):
+                dormir=time.sleep, mostrar=print, saida_corpos=None):
     """Mede os alvos em sequência, com pausa só entre duas medições, e devolve os registros.
 
     Cada linha é gravada e descarregada assim que fica pronta: se o processo cair no
     meio, o que já foi medido fica no arquivo. `medir`, `dormir` e `mostrar` existem
-    para os testes sem rede.
+    para os testes sem rede. Com `saida_corpos` (V-09), cada corpo vai para uma linha
+    ligada ao registro por (ciclo_utc, origem, url) e pelo corpo_sha256.
     """
     registros = []
     for posicao, alvo in enumerate(alvos, start=1):
         if posicao > 1:
             dormir(PAUSA_S)
-        registro = medir_um(alvo, origem, ctx, coletor_versao, inicio_ciclo,
-                            diretorio_etag, prazo_s, medir)
+        registro, corpo = medir_um(alvo, origem, ctx, coletor_versao, inicio_ciclo,
+                                   diretorio_etag, prazo_s, medir, saida_corpos is not None)
         saida.write(json.dumps(registro, ensure_ascii=False) + "\n")
         saida.flush()
+        if corpo is not None:
+            # base64: guarda os bytes como vieram, mesmo fora de UTF-8 (dicionário, ponto 12)
+            saida_corpos.write(json.dumps({
+                "ciclo_utc": registro["ciclo_utc"], "origem": origem, "url": registro["url"],
+                "corpo_sha256": registro["corpo_sha256"],
+                "corpo_b64": base64.b64encode(corpo).decode("ascii"),
+            }) + "\n")
         registros.append(registro)
         mostrar(f"[{posicao}/{len(alvos)}] {registro['categoria']:<14} {alvo['url']}")
     return registros
@@ -122,6 +143,8 @@ def main(argv=None, caminho_cache=ARQUIVO_CACHE):
                         help="1 = residencial no Brasil, 2 = nuvem no Brasil, 3 = exterior")
     parser.add_argument("--prazo", type=float, default=coletor.PRAZO_S,
                         help="prazo total em segundos (só para testar o timeout à mão)")
+    parser.add_argument("--guardar-corpo", action="store_true",
+                        help="V-09: grava também o corpo de cada resposta em data/validacoes/V-09/")
     args = parser.parse_args(argv)
 
     cache = ler_cache(caminho_cache)
@@ -148,13 +171,24 @@ def main(argv=None, caminho_cache=ARQUIVO_CACHE):
 
     coletor.PASTA_SAIDA.mkdir(parents=True, exist_ok=True)
     caminho = coletor.PASTA_SAIDA / f"{inicio_ciclo:%Y-%m-%d}.jsonl"  # um arquivo por dia UTC
+    caminho_corpos = None
+    abrir_corpos = nullcontext()
+    if args.guardar_corpo:
+        PASTA_CORPOS.mkdir(parents=True, exist_ok=True)
+        caminho_corpos = PASTA_CORPOS / f"{inicio_ciclo:%Y-%m-%d}.jsonl.gz"
+        # "at" acrescenta um membro gzip por ciclo; o gzip.open lê todos em sequência.
+        # shortcut: sem flush por linha, um ciclo interrompido perde os corpos daquele
+        # ciclo (as medições ficam); rever se a V-09 virar coleta 24/7.
+        abrir_corpos = gzip.open(caminho_corpos, "at", encoding="utf-8", newline="\n")
     # newline="\n": no Windows o modo texto gravaria CRLF (dicionário: fim de linha LF)
-    with caminho.open("a", encoding="utf-8", newline="\n") as saida:
+    with caminho.open("a", encoding="utf-8", newline="\n") as saida, abrir_corpos as corpos:
         registros = medir_ciclo(alvos, args.origem, ctx, coletor_versao, inicio_ciclo,
-                                cache["etag"], saida, args.prazo)
+                                cache["etag"], saida, args.prazo, saida_corpos=corpos)
 
     contagem = Counter(registro["categoria"] for registro in registros)
     print(f"\n{len(registros)} medições -> {caminho}")
+    if caminho_corpos is not None:
+        print(f"corpos -> {caminho_corpos}")
     for categoria, total in contagem.most_common():
         print(f"{categoria:<14} {total}")
     return 0

@@ -1,3 +1,6 @@
+import base64
+import gzip
+import hashlib
 import io
 import json
 import tempfile
@@ -102,12 +105,13 @@ class TestMedirCiclo(unittest.TestCase):
 
     INICIO_CICLO = datetime(2026, 12, 11, 12, 14, 30, tzinfo=timezone.utc)
 
-    def rodar(self, alvos, medir):
+    def rodar(self, alvos, medir, saida_corpos=None):
         self.saida = io.StringIO()
         self.pausas = []
         return ciclo.medir_ciclo(
             alvos, 1, None, "0.2.0+teste", self.INICIO_CICLO, '"etag-1"', self.saida,
             medir=medir, dormir=self.pausas.append, mostrar=lambda texto: None,
+            saida_corpos=saida_corpos,
         )
 
     def test_uma_instituicao_falha_e_as_outras_continuam(self):
@@ -185,6 +189,48 @@ class TestMedirCiclo(unittest.TestCase):
         registros = self.rodar([alvo(url)], medir)
         self.assertEqual(registros[0]["categoria"], "sucesso")
         self.assertIsNone(registros[0]["versao_major"])
+
+    def test_guardar_corpo_grava_so_quem_tem_corpo_ligado_ao_registro(self):
+        # V-09: o corpo vem da mesma requisição; nenhuma chamada a mais
+        json_a = b'{"data": [{"type": "EMPRESTIMO_CREDITO_PESSOAL_CONSIGNADO"}]}'
+        gz = gzip.compress(json_a)
+        respostas = {
+            URL_A: b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n" + gz,
+            URL_B: b'HTTP/1.1 500 Erro\r\n\r\n{"erro": 1}',
+        }
+        url_d = "https://d.com.br/open-banking/opendata-loans/v1/personal-loans"
+
+        def medir(url, ctx, prazo_s):
+            if url == URL_C:
+                raise KeyError("bug")  # erro_coletor: sem corpo
+            if url == url_d:
+                return None, {**rede_sucesso(datetime.now(timezone.utc)), "categoria": "timeout",
+                              "fase_falha": "tcp", "tempo_total_ms": None}
+            return respostas[url], rede_sucesso(datetime.now(timezone.utc))
+
+        corpos = io.StringIO()
+        registros = self.rodar([alvo(URL_A), alvo(URL_B), alvo(URL_C), alvo(url_d)], medir, corpos)
+
+        linhas = [json.loads(linha) for linha in corpos.getvalue().splitlines()]
+        self.assertEqual([linha["url"] for linha in linhas], [URL_A, URL_B])
+        a = linhas[0]
+        self.assertEqual(a["ciclo_utc"], registros[0]["ciclo_utc"])
+        self.assertEqual(a["origem"], 1)
+        self.assertEqual(a["corpo_sha256"], registros[0]["corpo_sha256"])
+        # guarda o corpo descomprimido, byte a byte (base64 não perde um UTF-16, ponto 12)
+        self.assertEqual(base64.b64decode(a["corpo_b64"]), json_a)
+        self.assertEqual(hashlib.sha256(json_a).hexdigest(), a["corpo_sha256"])
+        # as medições continuam as mesmas, com ou sem corpo guardado
+        self.assertEqual([r["categoria"] for r in registros],
+                         ["sucesso", "5xx", "erro_coletor", "timeout"])
+
+    def test_sem_guardar_corpo_o_registro_nao_muda(self):
+        def medir(url, ctx, prazo_s):
+            return RESPOSTA_200, rede_sucesso(datetime(2026, 12, 11, 12, 14, 59, tzinfo=timezone.utc))
+
+        com = self.rodar([alvo(URL_A)], medir, io.StringIO())
+        sem = self.rodar([alvo(URL_A)], medir)
+        self.assertEqual(com, sem)
 
 
 class TestMainSemLista(unittest.TestCase):
