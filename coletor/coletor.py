@@ -7,7 +7,9 @@ Prazo e fases: ADR-003. Ciclos de 15 min em UTC: ADR-002.
 Sem retentativa e sem guardar o corpo da resposta.
 """
 
+import gzip
 import hashlib
+import io
 import json
 import re
 import socket
@@ -16,15 +18,19 @@ import subprocess
 import threading
 import time
 import urllib.parse
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import certifi
 
-ESQUEMA_VERSAO = 1
-COLETOR_VERSAO = "0.2.0"
+ESQUEMA_VERSAO = 2
+COLETOR_VERSAO = "0.3.0"
 PRAZO_S = 15  # prazo total de relógio, do DNS ao último byte (ADR-003, decisão 1)
+# Folga de ~250x sobre o maior corpo visto em personal-loans (~40 KB) e proteção contra
+# gzip bomb (deflate chega a ~1032:1).
+LIMITE_DESCOMPRIMIDO = 10 * 1024 * 1024  # 10 MiB
 USER_AGENT = (
     "monitor-open-finance/0.1 "
     "(+https://github.com/liliamkezia-star/monitor-open-finance)"
@@ -278,22 +284,52 @@ def decodificar_chunked(corpo):
         posicao = fim + 2
 
 
+def descomprimir_corpo(cabecalhos, corpo):
+    """Descomprime gzip/x-gzip com limite de tamanho; outras codificações falham."""
+    # Limitação conhecida: separar_bloco() guarda só a última linha quando um cabeçalho
+    # se repete. Se o servidor mandar duas linhas Content-Encoding: gzip (equivalente a
+    # "gzip, gzip" pela RFC), só a última fica aqui; o corpo continua comprimido uma vez,
+    # termina como corpo_invalido no e_json(), mas content_encoding registrará só "gzip".
+    valor = cabecalhos.get("content-encoding")
+    if valor is None:
+        return corpo
+    codificacao = valor.strip().lower()
+    if not codificacao or codificacao == "identity":
+        return corpo
+    if codificacao in ("gzip", "x-gzip"):
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(corpo)) as gz:
+                descomprimido = gz.read(LIMITE_DESCOMPRIMIDO + 1)
+        except (gzip.BadGzipFile, EOFError, zlib.error) as erro:
+            raise CorpoInvalido(
+                f"gzip inválido ({type(erro).__name__}): {erro}"
+            ) from erro
+        if len(descomprimido) > LIMITE_DESCOMPRIMIDO:
+            raise CorpoInvalido(
+                f"corpo gzip excede o limite de {LIMITE_DESCOMPRIMIDO} bytes"
+            )
+        return descomprimido
+    raise CorpoInvalido(f"Content-Encoding não suportado: {valor[:50]!r}")
+
+
 def extrair_corpo(cabecalhos, corpo_cru):
     """Devolve o corpo de verdade, conferido contra o que os cabeçalhos declaram."""
     codificacao = cabecalhos.get("transfer-encoding", "").lower()
     # chunked vence o Content-Length quando os dois vêm (RFC 9112, 6.3)
     if codificacao.split(",")[-1].strip() == "chunked":
-        return decodificar_chunked(corpo_cru)
-    declarado = cabecalhos.get("content-length")
-    if declarado is not None:
-        # só DIGIT ASCII (RFC 9110, 8.6): isdigit() aceita "²", que o int() rejeita
-        if not re.fullmatch(r"[0-9]+", declarado):
-            raise CorpoInvalido(f"Content-Length inválido: {declarado[:20]!r}")
-        if len(corpo_cru) != int(declarado):
-            raise CorpoInvalido(
-                f"corpo com {len(corpo_cru)} bytes, Content-Length declara {declarado}"
-            )
-    return corpo_cru
+        corpo = decodificar_chunked(corpo_cru)
+    else:
+        declarado = cabecalhos.get("content-length")
+        if declarado is not None:
+            # só DIGIT ASCII (RFC 9110, 8.6): isdigit() aceita "²", que o int() rejeita
+            if not re.fullmatch(r"[0-9]+", declarado):
+                raise CorpoInvalido(f"Content-Length inválido: {declarado[:20]!r}")
+            if len(corpo_cru) != int(declarado):
+                raise CorpoInvalido(
+                    f"corpo com {len(corpo_cru)} bytes, Content-Length declara {declarado}"
+                )
+        corpo = corpo_cru
+    return descomprimir_corpo(cabecalhos, corpo)
 
 
 def categoria_do_status(status):
@@ -399,6 +435,7 @@ def montar_registro(alvo, origem, resposta, rede, coletor_versao,
         "corpo_bytes": None,
         "corpo_sha256": None,
         "content_type": None,
+        "content_encoding": None,
     }
     if resposta is None:  # falhou na rede; a categoria já veio de medir_requisicao
         return registro
@@ -419,6 +456,7 @@ def montar_registro(alvo, origem, resposta, rede, coletor_versao,
 
     registro["status"] = status
     registro["content_type"] = cabecalhos.get("content-type")
+    registro["content_encoding"] = cabecalhos.get("content-encoding")
     try:
         corpo = extrair_corpo(cabecalhos, corpo_cru)
     except CorpoInvalido as erro:

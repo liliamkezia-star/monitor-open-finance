@@ -1,5 +1,7 @@
+import gzip
 import hashlib
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from coletor import coletor
 
@@ -241,6 +243,14 @@ class TestExtrairCorpo(unittest.TestCase):
                 with self.assertRaisesRegex(coletor.CorpoInvalido, msg_esperada):
                     coletor.extrair_corpo(cabecalhos, corpo)
 
+    def test_content_encoding_sem_diferenciar_maiusculas_nem_espacos(self):
+        # separar_bloco já tira os espaços; aqui testa o strip() da própria função
+        corpo = b'{"a": 1}'
+        for valor in (" x-gzip ", "Gzip", " identity "):
+            with self.subTest(valor=valor):
+                dados = gzip.compress(corpo) if "gzip" in valor.lower() else corpo
+                self.assertEqual(coletor.descomprimir_corpo({"content-encoding": valor}, dados), corpo)
+
     def test_rejeita_content_length_fora_da_rfc(self):
         # "-1" não é 1*DIGIT. "¹²³" chegam pela rede (bytes 0xB9, 0xB2, 0xB3 em latin-1)
         # e têm isdigit() == True, mas o int() não os aceita.
@@ -403,7 +413,7 @@ class TestMontarRegistro(unittest.TestCase):
         return base
 
     def assert_sem_resposta(self, registro):
-        for campo in ("status", "corpo_bytes", "corpo_sha256", "content_type"):
+        for campo in ("status", "corpo_bytes", "corpo_sha256", "content_type", "content_encoding"):
             with self.subTest(campo=campo):
                 self.assertIsNone(registro[campo])
 
@@ -494,6 +504,116 @@ class TestMontarRegistro(unittest.TestCase):
         self.assertEqual(registro["status"], 200)
         self.assertEqual(registro["corpo_bytes"], 2)
 
+    # --- Content-Encoding (A2.3): o servidor pode comprimir mesmo com "identity" ---
+
+    def resposta(self, status, cabecalhos, corpo):
+        linhas = [f"HTTP/1.1 {status} X".encode("ascii")]
+        linhas += [f"{nome}: {valor}".encode("latin-1") for nome, valor in cabecalhos.items()]
+        return b"\r\n".join(linhas) + b"\r\n\r\n" + corpo
+
+    def test_gzip_valido_descomprime_e_hash_e_do_json(self):
+        # Dicionário, 1.5: corpo_bytes e corpo_sha256 são do corpo depois de descompactado
+        corpo = b'{"data": [{"id": 1}]}'
+        gz = gzip.compress(corpo)
+        for valor in ("gzip", "GZIP", "x-gzip"):
+            with self.subTest(valor=valor):
+                resposta = self.resposta(200, {"Content-Encoding": valor,
+                                               "Content-Length": len(gz)}, gz)
+                registro = coletor.montar_registro(self.alvo, 1, resposta, self.rede_ok(), self.versao)
+
+                self.assertEqual(registro["categoria"], "sucesso")
+                self.assertEqual(registro["content_encoding"], valor)
+                self.assertEqual(registro["corpo_bytes"], len(corpo))
+                self.assertEqual(registro["corpo_sha256"], hashlib.sha256(corpo).hexdigest())
+
+    def test_gzip_dentro_de_chunked_descomprime_depois_de_remontar(self):
+        # Ordem do protocolo: primeiro o enquadramento (chunked), depois a codificação (gzip)
+        corpo = b'{"ok": true, "itens": [1, 2, 3]}'
+        gz = gzip.compress(corpo)
+        pedacos = b"".join(f"{len(gz[i:i + 7]):x}\r\n".encode() + gz[i:i + 7] + b"\r\n"
+                           for i in range(0, len(gz), 7)) + b"0\r\n\r\n"
+        resposta = self.resposta(200, {"Transfer-Encoding": "chunked",
+                                       "Content-Encoding": "gzip"}, pedacos)
+        registro = coletor.montar_registro(self.alvo, 1, resposta, self.rede_ok(), self.versao)
+
+        self.assertEqual(registro["categoria"], "sucesso")
+        self.assertEqual(registro["corpo_bytes"], len(corpo))
+        self.assertEqual(registro["corpo_sha256"], hashlib.sha256(corpo).hexdigest())
+
+    def test_gzip_quebrado_em_200_vira_corpo_invalido_com_o_tipo_original(self):
+        gz = gzip.compress(b'{"data": "exemplo de corpo"}')
+        casos = [
+            (b"isso-nao-e-gzip", "(BadGzipFile)"),
+            (gz[:-5], "(EOFError)"),                        # truncado
+            (gz[:10] + b"\0" * 5 + gz[15:], "(error)"),    # bytes do meio zerados: zlib.error
+        ]
+        for corpo, tipo in casos:
+            with self.subTest(tipo=tipo):
+                resposta = self.resposta(200, {"Content-Encoding": "gzip"}, corpo)
+                registro = coletor.montar_registro(self.alvo, 1, resposta, self.rede_ok(), self.versao)
+
+                # culpa da resposta (corpo_invalido), não do monitor (erro_coletor)
+                self.assertEqual(registro["categoria"], "corpo_invalido")
+                self.assertEqual(registro["status"], 200)
+                self.assertEqual(registro["content_encoding"], "gzip")
+                self.assertEqual(registro["erro_tipo"], "CorpoInvalido")
+                self.assertIn(tipo, registro["erro_detalhe"])
+                self.assertEqual(registro["tempo_total_ms"], 812.5)
+
+    def test_gzip_quebrado_ou_nao_suportado_em_500_continua_5xx(self):
+        for valor in ("gzip", "deflate"):
+            with self.subTest(valor=valor):
+                resposta = self.resposta(500, {"Content-Encoding": valor}, b"lixo")
+                registro = coletor.montar_registro(self.alvo, 1, resposta, self.rede_ok(), self.versao)
+
+                self.assertEqual(registro["categoria"], "5xx")
+                self.assertEqual(registro["content_encoding"], valor)
+                self.assertEqual(registro["erro_tipo"], "CorpoInvalido")
+
+    def test_gzip_vazio_em_200_vira_corpo_invalido(self):
+        # Documenta o comportamento: gzip.decompress(b"") devolve b"" sem erro, e um 2xx
+        # sem corpo segue o ponto 13 do dicionário. Se o ponto 13 mudar, este teste avisa.
+        resposta = self.resposta(200, {"Content-Encoding": "gzip"}, b"")
+        registro = coletor.montar_registro(self.alvo, 1, resposta, self.rede_ok(), self.versao)
+
+        self.assertEqual(registro["categoria"], "corpo_invalido")
+        self.assertEqual(registro["corpo_bytes"], 0)
+        self.assertIsNone(registro["erro_tipo"])
+
+    def test_limite_do_corpo_descomprimido(self):
+        corpo = b'{"a":"' + b"x" * 90 + b'"}'  # 98 bytes
+        resposta = self.resposta(200, {"Content-Encoding": "gzip"}, gzip.compress(corpo))
+        # O +1 da leitura separa "exatamente no limite" (aceito) de "1 byte acima" (recusado)
+        for limite, categoria in ((len(corpo), "sucesso"), (len(corpo) - 1, "corpo_invalido")):
+            with self.subTest(limite=limite):
+                with mock.patch.object(coletor, "LIMITE_DESCOMPRIMIDO", limite):
+                    registro = coletor.montar_registro(self.alvo, 1, resposta, self.rede_ok(), self.versao)
+
+                self.assertEqual(registro["categoria"], categoria)
+                if categoria == "corpo_invalido":
+                    self.assertIn("limite", registro["erro_detalhe"])
+
+    def test_sem_content_encoding_ou_identity_passam_direto(self):
+        corpo = b'{"ok": true}'
+        for cabecalhos, esperado in (({}, None), ({"Content-Encoding": "identity"}, "identity")):
+            with self.subTest(esperado=esperado):
+                resposta = self.resposta(200, cabecalhos, corpo)
+                registro = coletor.montar_registro(self.alvo, 1, resposta, self.rede_ok(), self.versao)
+
+                self.assertEqual(registro["categoria"], "sucesso")
+                self.assertEqual(registro["content_encoding"], esperado)
+                self.assertEqual(registro["corpo_bytes"], len(corpo))
+
+    def test_content_encoding_nao_suportado_em_200_vira_corpo_invalido(self):
+        for valor in ("br", "deflate", "gzip, gzip", "compress"):
+            with self.subTest(valor=valor):
+                resposta = self.resposta(200, {"Content-Encoding": valor}, b"bytes-quaisquer")
+                registro = coletor.montar_registro(self.alvo, 1, resposta, self.rede_ok(), self.versao)
+
+                self.assertEqual(registro["categoria"], "corpo_invalido")
+                self.assertEqual(registro["content_encoding"], valor)
+                self.assertIn("não suportado", registro["erro_detalhe"])
+
     def test_formato_e_timestamps(self):
         # 1. Conservação estrutural
         rede_sucesso = self.rede_ok()
@@ -502,8 +622,9 @@ class TestMontarRegistro(unittest.TestCase):
         rede_timeout = self.rede_ok(categoria="timeout", fase_falha="dns")
         reg_timeout = coletor.montar_registro(self.alvo, 1, None, rede_timeout, self.versao)
 
-        # Independente do fluxo (rede cortada ou sucesso pleno), a estrutura de 29 chaves é imutável
-        self.assertEqual(len(reg_sucesso.keys()), 29)
+        # Independente do fluxo (rede cortada ou sucesso pleno), a estrutura de 30 chaves é imutável
+        self.assertEqual(len(reg_sucesso.keys()), 30)
+        self.assertEqual(reg_sucesso["esquema_versao"], 2)  # 2: content_encoding (coletor 0.3.0)
         self.assertListEqual(list(reg_sucesso.keys()), list(reg_timeout.keys()))
 
         # 2. Assertivas de Timestamps

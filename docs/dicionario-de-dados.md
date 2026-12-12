@@ -13,7 +13,7 @@ Uma linha JSON por requisição (JSON Lines, UTF-8, fim de linha LF). Sucesso e 
 
 | Campo | Tipo | Nulo | Exemplo | Regra / fonte |
 |---|---|---|---|---|
-| `esquema_versao` | inteiro | não | `1` | Sobe a cada mudança deste formato |
+| `esquema_versao` | inteiro | não | `2` | Sobe a cada mudança deste formato. `1` até o coletor 0.2.0; `2` a partir do 0.3.0 (campo `content_encoding`, ponto 16) |
 | `ciclo_utc` | texto ISO 8601 | não | `"2026-10-30T12:15:00Z"` | Início do ciclo na grade de 15 min (ADR-002) |
 | `timestamp_utc` | texto ISO 8601, com ms | não | `"2026-10-30T12:15:03.412Z"` | Momento **antes** da requisição (IN 615, 5.3.2, V) |
 | `timestamp_brasilia` | texto ISO 8601, com fuso | não | `"2026-10-30T09:15:03.412-03:00"` | O mesmo instante no horário de Brasília. As faixas de 1 minuto da norma são no horário de Brasília (IN 615, 5.4.2, I, inf. adicionais). Calculado com o fuso `America/Sao_Paulo`, não com −3 fixo. No Windows, o `zoneinfo` precisa do pacote `tzdata` (ver ponto em aberto 6) |
@@ -65,9 +65,10 @@ O corpo **não** é guardado, como na V-02 ("Registro"). Ficam só:
 
 | Campo | Tipo | Nulo | Regra / fonte |
 |---|---|---|---|
-| `corpo_bytes` | inteiro | sim | Tamanho do corpo **depois** de descompactado (o `requests` descompacta gzip sozinho). O hash usa os mesmos bytes |
+| `corpo_bytes` | inteiro | sim | Tamanho do corpo **depois** de juntar o `chunked` e de descomprimir o gzip (ponto 16). O hash usa os mesmos bytes |
 | `corpo_sha256` | texto (64 hex) | sim | Hash do corpo ("pronto" do M1). Permite ver se a resposta mudou sem guardar o conteúdo. Se o corpo tiver campos que mudam a cada chamada (data e hora, por exemplo), o hash muda sem o conteúdo mudar — **Hipótese**, a conferir no coletor v1 |
 | `content_type` | texto | sim | Cabeçalho `Content-Type` |
+| `content_encoding` | texto | sim | Cabeçalho `Content-Encoding` como veio; nulo se ausente (ponto 16). Desde o esquema 2 |
 
 ## 2. Registro de uma lacuna
 
@@ -115,3 +116,11 @@ Uma linha por consulta diária (ADR-002), com o `timeout=60` do ADR-003, em `dat
 13. **2xx sem corpo** (`204 No Content`, ou `200` com corpo vazio) sai como `corpo_invalido`, com `erro_tipo` nulo (**Fato**, testado em 2026-10-31). Segue a definição da seção 1.3 ("2xx sem JSON válido"), mas um 204 não é um corpo quebrado; num endpoint de dados abertos, é uma resposta inesperada (**Opinião**). Como contar esse caso fica para o ADR dos indicadores (A2.3). — **Hipótese** de que seja raro; conferir nas primeiras semanas de coleta.
 14. **Lista do Diretório velha no cache.** O ADR-004 deixou para o A2.2 o que o ciclo faz quando o comando do Diretório para de rodar. Regra: o ciclo **mede a lista que tem** e avisa no terminal quando `validada_em` passa de 2 dias. Recusar a lista deixaria de medir instituições que continuam no Diretório por causa de um comando que não rodou; a lista só muda de verdade quando uma instituição entra, sai ou troca de URL (**Opinião**). A idade da lista usada não ganha campo novo: o `diretorio_etag` de cada medição, cruzado com o `consultas.jsonl`, dá a data. Custo: uma URL retirada do Diretório continua sendo medida até a próxima consulta e aparece como falha da instituição (**Inferência**). O aviso vira lacuna ou alerta no M4. — **Decidido (2026-12-11): aceito pela pessoa desenvolvedora.**
 15. **Erro que o coletor não previu.** Antes do A2.2, uma exceção fora das tratadas (ex.: `UnicodeError` de host malformado, achado na auditoria de 2026-10-30) derrubava o coletor sem registro, e num laço pararia todas as instituições seguintes. Regra a partir do 0.2.0: cada medição do ciclo roda protegida; um erro inesperado vira registro com `categoria = "erro_coletor"`, `erro_tipo` e `erro_detalhe`, sem status e sem tempos (só `tempo_decorrido_ms`), e o laço segue. A categoria separa "o monitor falhou" de "a instituição falhou". Proposta para o ADR-006: `erro_coletor` não entra em nenhum indicador. — **Opinião**. Também caem aqui as URLs que não são `https` com host, recusadas antes de qualquer pacote (sem host, o `getaddrinfo(None)` devolve `127.0.0.1` e mediria a própria máquina — **Fato**, testado em 2026-12-11). O `UnicodeError` em si deixou de ser inesperado: é `falha_conexao` na fase `dns`, porque o nome não pode ser resolvido. — **Decidido (2026-12-11): aceito pela pessoa desenvolvedora.**
+16. **Resposta comprimida apesar do `identity`.** O coletor pede `Accept-Encoding: identity` (ponto 9), mas um servidor pode comprimir mesmo assim. Até o 0.2.0, um 200 com `Content-Encoding: gzip` virava `corpo_invalido`: o `e_json` recebia bytes comprimidos, e o hash e o tamanho eram dos bytes comprimidos, contra a regra da seção 1.5 (**Fato**, pelo código). O formato gzip guarda a hora da compressão no cabeçalho (`MTIME`, RFC 1952, 2.3 — **Fato**), então o mesmo JSON comprimido em momentos diferentes daria hashes diferentes. Regra a partir do 0.3.0:
+    - `gzip` e `x-gzip`, sem diferenciar maiúsculas e sem espaços nas pontas (RFC 9110, 8.4), são descomprimidos **depois** do `chunked` e da conferência do `Content-Length`, que valem para os bytes trafegados.
+    - Limite de 10 MiB para o corpo descomprimido, lido em blocos até o limite + 1 (proteção contra "gzip bomb"; cerca de 250 vezes o maior corpo visto, cerca de 40 KB no ciclo de 2026-12-11). — **Opinião**
+    - gzip quebrado (`BadGzipFile`, `EOFError`, `zlib.error`), acima do limite ou outra codificação (`br`, `deflate`, `gzip, gzip`…) é `CorpoInvalido`, com o tipo original no `erro_detalhe`: em 2xx vira `corpo_invalido`; em 3xx, 4xx e 5xx a categoria do status fica (ponto 10). Assim a falha é da resposta, não `erro_coletor`. Ficar só com gzip evita dependência nova (Brotli) e cobre o caso mais comum. — **Opinião**; rever se aparecer outra codificação.
+    - O campo `content_encoding` registra o cabeçalho como veio, para que "o servidor ignorou o `identity`" fique visível.
+    - Limitação conhecida: duas linhas `Content-Encoding` repetidas ficam só com a última; o resultado continua `corpo_invalido`, mas o campo mostra uma codificação só (**Fato**, pelo código). Um gzip vazio (`b""`) não dá erro e segue o ponto 13.
+
+    **Decidido (2026-12-12): desenho e código da pessoa desenvolvedora; testes em `unittest` pelo Claude; coletor 0.3.0, esquema 2.**
