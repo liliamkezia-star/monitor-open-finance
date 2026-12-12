@@ -4,9 +4,9 @@
 
 - **Marco:** M1 — Coletor local (M0 concluído em 2026-10-29, PR #7)
 - **Início do projeto:** 2026-10-12 (decisão da fase 07)
-- **Estudo:** 2026-10-12 a 2027-03-27, replanejado em 2026-12-07 depois da pausa (rastreador; endereço em `CLAUDE.local.md`). M1 previsto até 2026-12-16; v1.0 prevista para 2027-04-10.
+- **Estudo:** 2026-10-12 a 2027-03-27, replanejado em 2026-12-07 depois da pausa (rastreador; endereço em `CLAUDE.local.md`). M1 previsto até 2026-12-16; v1.0 prevista para 2027-04-17 (replanejada em 2026-12-11).
 - **Última leitura do rastreador:** 2026-12-07 — tópicos 1 a 4 **dominados** (liberados em 17/10, 18/10, 22/10 e 24/10; revisão de memória em 07/12 com 18/20); tópicos 5 a 13 "não iniciado".
-- **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; comando `python -m coletor.diretorio`; ciclo `python -m coletor.ciclo` (coletor 0.2.0), que mede as 53 URLs de `personal-loans` a partir do cache; 111 testes sem rede. Próximo: A2.3 (pendências do registro) e ADR-006 dos indicadores.
+- **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; comando `python -m coletor.diretorio`; ciclo `python -m coletor.ciclo` (coletor 0.2.0), que mede as 53 URLs de `personal-loans` a partir do cache; 111 testes sem rede. A2.3 (coletor 0.3.0, esquema 2): gzip descomprimido com `content_encoding` registrado, e `coletor_versao` com `-dirty` para código sem commit; 124 testes sem rede. V-09 em andamento (corpo de `personal-loans`, coleta de 14/12 a 20/12). Próximo: opção `--guardar-corpo` (V-09) e ADR-006 dos indicadores.
 
 ## M0 — checklist do "pronto"
 
@@ -64,6 +64,13 @@ Saídas da V-03 e da V-06, para não se perderem até o M1 (decisão final no AD
 ## Diário
 
 Entradas curtas, mais recente no topo: data · o que foi feito · o que ficou · próximo passo · tópicos usados.
+
+### 2026-12-12
+- **Feito:** V-09 aberta (`docs/validacoes/V-09_corpo-personal-loans.md`): 7 dias guardando o corpo de `personal-loans` para decidir o rumo "confiabilidade dos dados abertos de crédito"; critérios fixados antes da coleta (por URL com 200, taxa preenchida e coerente: seguir ≥ 70%, reduzir 40–70%, cortar < 40%); calendário A (coleta de 14/12 a 20/12; M1 deve atrasar cerca de 1 dia); v1.0 passa a 2027-04-17. A2.3: (1) resposta com gzip apesar do `identity` é descomprimida depois do `chunked`/`Content-Length`, com limite de 10 MiB, e o campo novo `content_encoding` registra o cabeçalho; gzip quebrado ou outra codificação vira `corpo_invalido` em 2xx (dicionário, ponto 16; coletor 0.3.0, esquema 2); (2) 2xx sem corpo: registro sem mudança, contagem para o ADR-006 (ponto 13); (3) JSON fora de UTF-8: mantido, conferir na V-09 (ponto 12); (4) `coletor_versao` termina em `-dirty` quando `coletor/` tem mudança sem commit. 13 testes novos, 124 no total.
+- **Autoria:** a pessoa desenvolvedora fez o desenho do gzip nas respostas da mentoria, o código do `descomprimir_corpo` e a primeira versão dos testes; o Claude converteu os testes para `unittest`, escreveu o item 4, o dicionário, a V-09 e esta entrada. Revisão pela pessoa desenvolvedora antes do commit.
+- **Ficou:** opção `--guardar-corpo` no ciclo (escrita pela pessoa desenvolvedora, antes de 14/12); atualizar o cache do Diretório e rodar o primeiro ciclo real com o 0.3.0; ADR-006 (inclui 2xx sem corpo e `erro_coletor`).
+- **Próximo passo:** `--guardar-corpo`; ADR-006 na segunda (14/12).
+- **Tópicos usados:** 1 (exceção pelo nome, falha da resposta × falha do monitor) e 3 (testes sem rede com `mock.patch.object`).
 
 ### 2026-12-11
 - **Feito:** A2.2 — ciclo de medições (`coletor/ciclo.py`, `python -m coletor.ciclo --origem 1`): lê o cache do Diretório, mede cada URL distinta de `opendata-loans/personal-loans` uma vez (regra da V-02; 53 URLs de 42 organizações no cache de 02/11), em sequência, com pausa de 1 s só entre duas medições, o mesmo `ciclo_utc` para o ciclo inteiro e o `diretorio_etag` preenchido. Pendências da auditoria de 30/10 resolvidas: o `UnicodeError` de host malformado virou `falha_conexao` na fase `dns`, e uma URL sem `/vN/` é medida com `versao_major` nulo (ponto 4). Rede de segurança do laço: um erro inesperado vira a categoria nova `erro_coletor` e as outras instituições continuam (ponto 15). Lista velha no cache: o ciclo mede e avisa acima de 2 dias (ponto 14). Coletor 0.2.0. 16 testes novos, 111 no total, entre eles "uma instituição falha e as outras continuam".

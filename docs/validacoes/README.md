@@ -14,6 +14,7 @@ Cada pendência `[VALIDAR]` vira um registro aqui: o que foi verificado, como, c
 | [V-06](V-06_classe-frequencia-endpoints.md) | Qual é a classe de frequência de cada endpoint de Dados Abertos? | A (antes do M5) | Média | **Concluída (2026-10-16)** |
 | [V-07](V-07_manual-escopo-dados.md) | O Manual de Escopo de Dados 8.0 (IN 759) define as APIs de Dados Abertos obrigatórias? | A (antes do M1) | Média | **Concluída (2026-10-18)** |
 | [V-08](V-08_termos-github-actions.md) | Os termos do GitHub permitem usar o Actions como coletor? | A | — | **Concluída (herdada)** |
+| [V-09](V-09_corpo-personal-loans.md) | O corpo de `personal-loans` traz taxas preenchidas, coerentes e que mudam? | A (M1 → M6) | Média | Em andamento (critérios fixados em 2026-12-12; coleta de 14/12 a 20/12) |
 
 ## Modelo
 
