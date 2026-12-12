@@ -4,7 +4,7 @@ Quem percorre as instituições é coletor/ciclo.py (A2.2): python -m coletor.ci
 
 Formato do registro: docs/dicionario-de-dados.md (seção 1).
 Prazo e fases: ADR-003. Ciclos de 15 min em UTC: ADR-002.
-Sem retentativa e sem guardar o corpo da resposta.
+Sem retentativa. O corpo só é guardado com --guardar-corpo (V-09, em ciclo.py).
 """
 
 import gzip
@@ -26,13 +26,14 @@ from zoneinfo import ZoneInfo
 import certifi
 
 ESQUEMA_VERSAO = 2
-COLETOR_VERSAO = "0.3.0"
+COLETOR_VERSAO = "0.3.1"
 PRAZO_S = 15  # prazo total de relógio, do DNS ao último byte (ADR-003, decisão 1)
-# Folga de ~250x sobre o maior corpo visto em personal-loans (~40 KB) e proteção contra
-# gzip bomb (deflate chega a ~1032:1).
+# Vale para todo corpo, com ou sem gzip (dicionário, ponto 16). Folga de ~250x sobre o
+# maior corpo visto em personal-loans (~40 KB) e proteção contra gzip bomb (deflate
+# chega a ~1032:1).
 LIMITE_DESCOMPRIMIDO = 10 * 1024 * 1024  # 10 MiB
 USER_AGENT = (
-    "monitor-open-finance/0.1 "
+    f"monitor-open-finance/{COLETOR_VERSAO} "
     "(+https://github.com/liliamkezia-star/monitor-open-finance)"
 )
 FUSO_BRASILIA = ZoneInfo("America/Sao_Paulo")  # no Windows, precisa do pacote tzdata
@@ -285,7 +286,7 @@ def decodificar_chunked(corpo):
 
 
 def descomprimir_corpo(cabecalhos, corpo):
-    """Descomprime gzip/x-gzip com limite de tamanho; outras codificações falham."""
+    """Descomprime gzip/x-gzip, lendo no máximo o limite + 1 byte; outras codificações falham."""
     # Limitação conhecida: separar_bloco() guarda só a última linha quando um cabeçalho
     # se repete. Se o servidor mandar duas linhas Content-Encoding: gzip (equivalente a
     # "gzip, gzip" pela RFC), só a última fica aqui; o corpo continua comprimido uma vez,
@@ -299,16 +300,12 @@ def descomprimir_corpo(cabecalhos, corpo):
     if codificacao in ("gzip", "x-gzip"):
         try:
             with gzip.GzipFile(fileobj=io.BytesIO(corpo)) as gz:
-                descomprimido = gz.read(LIMITE_DESCOMPRIMIDO + 1)
+                # +1: lê só até passar do limite; quem recusa é o extrair_corpo()
+                return gz.read(LIMITE_DESCOMPRIMIDO + 1)
         except (gzip.BadGzipFile, EOFError, zlib.error) as erro:
             raise CorpoInvalido(
                 f"gzip inválido ({type(erro).__name__}): {erro}"
             ) from erro
-        if len(descomprimido) > LIMITE_DESCOMPRIMIDO:
-            raise CorpoInvalido(
-                f"corpo gzip excede o limite de {LIMITE_DESCOMPRIMIDO} bytes"
-            )
-        return descomprimido
     raise CorpoInvalido(f"Content-Encoding não suportado: {valor[:50]!r}")
 
 
@@ -329,7 +326,11 @@ def extrair_corpo(cabecalhos, corpo_cru):
                     f"corpo com {len(corpo_cru)} bytes, Content-Length declara {declarado}"
                 )
         corpo = corpo_cru
-    return descomprimir_corpo(cabecalhos, corpo)
+    corpo = descomprimir_corpo(cabecalhos, corpo)
+    # o mesmo limite para corpo comprimido ou não: o mesmo JSON não pode ter duas categorias
+    if len(corpo) > LIMITE_DESCOMPRIMIDO:
+        raise CorpoInvalido(f"corpo excede o limite de {LIMITE_DESCOMPRIMIDO} bytes")
+    return corpo
 
 
 def categoria_do_status(status):

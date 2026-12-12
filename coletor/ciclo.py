@@ -172,16 +172,19 @@ def main(argv=None, caminho_cache=ARQUIVO_CACHE):
     coletor.PASTA_SAIDA.mkdir(parents=True, exist_ok=True)
     caminho = coletor.PASTA_SAIDA / f"{inicio_ciclo:%Y-%m-%d}.jsonl"  # um arquivo por dia UTC
     caminho_corpos = None
-    abrir_corpos = nullcontext()
     if args.guardar_corpo:
         PASTA_CORPOS.mkdir(parents=True, exist_ok=True)
-        caminho_corpos = PASTA_CORPOS / f"{inicio_ciclo:%Y-%m-%d}.jsonl.gz"
-        # "at" acrescenta um membro gzip por ciclo; o gzip.open lê todos em sequência.
+        # Um arquivo por ciclo: acrescentar ao arquivo do dia deixava tudo o que viesse
+        # depois de um ciclo interrompido ilegível para o gzip.open (membro sem o fim).
         # shortcut: sem flush por linha, um ciclo interrompido perde os corpos daquele
         # ciclo (as medições ficam); rever se a V-09 virar coleta 24/7.
-        abrir_corpos = gzip.open(caminho_corpos, "at", encoding="utf-8", newline="\n")
-    # newline="\n": no Windows o modo texto gravaria CRLF (dicionário: fim de linha LF)
-    with caminho.open("a", encoding="utf-8", newline="\n") as saida, abrir_corpos as corpos:
+        caminho_corpos = PASTA_CORPOS / f"{inicio_ciclo:%Y-%m-%dT%H%M%SZ}.jsonl.gz"
+    # newline="\n": no Windows o modo texto gravaria CRLF (dicionário: fim de linha LF).
+    # "xt" nos corpos: nunca sobrescreve nem acrescenta a um arquivo que já existe.
+    with caminho.open("a", encoding="utf-8", newline="\n") as saida, (
+        gzip.open(caminho_corpos, "xt", encoding="utf-8", newline="\n")
+        if caminho_corpos else nullcontext()
+    ) as corpos:
         registros = medir_ciclo(alvos, args.origem, ctx, coletor_versao, inicio_ciclo,
                                 cache["etag"], saida, args.prazo, saida_corpos=corpos)
 
