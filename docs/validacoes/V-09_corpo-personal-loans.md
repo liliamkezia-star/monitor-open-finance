@@ -42,7 +42,10 @@ Em 7 dias de coleta, guardando o corpo de `GET /personal-loans` das 53 URLs do c
 
 - **Proposta:** o corpo vem **da mesma requisição do ciclo**. Uma opção nova no ciclo (`--guardar-corpo`, nome a decidir) grava o corpo de cada medição 2xx num arquivo separado das medições.
   - Arquivo por dia: `data/validacoes/V-09/AAAA-MM-DD.jsonl.gz`, fora do git (`data/` já está no `.gitignore`).
-  - Uma linha por medição: `ciclo_utc`, `url`, `corpo_sha256` (o mesmo do registro de medição, para ligar os dois) e o corpo.
+  - Uma linha por medição que tem corpo (registro com `corpo_sha256`, de qualquer status): `ciclo_utc`, `origem`, `url`, `corpo_sha256` (o mesmo do registro de medição, para ligar os dois) e `corpo_b64`.
+  - `corpo_b64` é o corpo **depois** do `chunked` e do gzip, em base64. O base64 guarda os bytes como vieram, mesmo fora de UTF-8, o que responde ao ponto 12 do dicionário.
+  - Comando: `python -m coletor.ciclo --origem 1 --guardar-corpo`. Sem a opção, o ciclo não muda.
+  - Cada ciclo acrescenta um membro gzip ao arquivo do dia; o `gzip.open` lê todos em sequência. Um ciclo interrompido perde os corpos daquele ciclo, mas não as medições.
 - **Por quê:** guardar o corpo não exige requisição nova. A taxa por endpoint continua a do ADR-002 (1 requisição por ciclo, sem retentativa), com o mesmo `User-Agent` e o mesmo tratamento de 429. — **Inferência**
 - **Frequência:** 2 ciclos por dia, rodados à mão (ex.: um de manhã e um à noite, horário de Brasília), durante 7 dias, num total de 14 ciclos. Os dias e horários sem coleta ficam registrados como lacuna.
 - **Antes do primeiro ciclo:** atualizar o cache do Diretório (`python -m coletor.diretorio`; o cache é de 02/11).
@@ -103,7 +106,7 @@ Decididos pela pessoa desenvolvedora em 2026-12-12, antes do primeiro ciclo. **N
   - Coleta de 14/12 a 20/12; análise em 21/12.
   - O M1 deve atrasar cerca de 1 dia (de 18/12 para 19/12). — **Inferência**
   - Descartada: opção B (coleta de 21/12 a 27/12, depois do M1), por cair no Natal, com mais risco de lacuna nas rodadas manuais.
-- **Código da opção nova no ciclo:** escrito pela pessoa desenvolvedora; Claude como mentor e revisor (CLAUDE.md, seção 6).
+- **Código da opção nova no ciclo:** decidido em 2026-12-12 que a pessoa desenvolvedora escreveria; no mesmo dia ela mudou para "o Claude escreve e eu reviso" (CLAUDE.md, seção 6).
 - O M2 não é afetado. Os arquivos `.jsonl.gz` são evidência da validação, não o Parquet do M2, e não usam o Tópico 6.
 - **Data da v1.0:** 2027-04-17, do replanejamento de 2026-12-11 (decisão da pessoa desenvolvedora em 2026-12-12; `progresso.md` atualizado).
 
