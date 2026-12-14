@@ -18,10 +18,10 @@ Todo número da norma usado em código, modelo dbt, documento ou painel vem dest
 | Indisponibilidade programada conta | IN 615, 5.4.2, VI (inf. adicionais) | "a indisponibilidade programada não exime o cálculo da disponibilidade no período apurado" | Fato |
 | Sem requisição válida → "indefinida" | IN 615, 5.4.2, VIII (inf. adicionais) | "a disponibilidade de endpoints que não tenham requisições válidas no período apurado será considerada "indefinida", não estando sujeita a um SLA" | Fato |
 
-**Consequências para o método (a decidir em ADR do M1):**
+**Consequências para o método (decididas no ADR-006, aceito em 2026-12-14):**
 - Com 1 requisição a cada 15 minutos, cada faixa de 1 minuto medida tem uma requisição só: a disponibilidade pontual vale 0% ou 100%, e 1.344 das 1.440 faixas do dia ficam "indefinidas". O resultado é uma **estimativa** por amostragem, não a métrica oficial. (**Inferência**)
-- Falhas sem status code (timeout do cliente, erro de DNS, de TCP ou de TLS) não aparecem na lista de 5.4.1. Como contá-las é decisão de método, a ser registrada no ADR dos indicadores, com a contagem publicada à parte. (**Inferência**; decisão pendente)
-- 4XX diferentes de 408 e 422 (ex.: 404, 429) ficam fora do cálculo pela regra literal. (**Fato** do texto; tratamento no ADR)
+- Falhas sem status code (timeout do cliente, erro de DNS, de TCP ou de TLS) não aparecem na lista de 5.4.1. Ficam fora da disponibilidade, e cada dia publica ao lado a taxa de medições sem resposta, com a fase da falha (ADR-006, decisão 3). (**Inferência**; decisão de método)
+- 4XX diferentes de 408 e 422 (ex.: 404, 429) ficam fora do cálculo pela regra literal. (**Fato** do texto; regra aplicada no ADR-006, decisão 2)
 
 ## 2. Desempenho (p95)
 
@@ -33,6 +33,7 @@ Todo número da norma usado em código, modelo dbt, documento ou painel vem dest
 | Diário | IN 615, 5.3.2 | "os endpoints das APIs deverão manter, diariamente, o percentil 95 do tempo de resposta" | Fato |
 | Por versão major | IN 615, 5.3.2, I (inf. adicionais) | "as medições de tempo de resposta devem ser realizadas de maneira independente para cada versão " major " dos endpoints em produção" | Fato |
 | Quais códigos entram | IN 615, 5.3.2, II (inf. adicionais) | "devem ser consideradas as requisições com todos os códigos de retorno possíveis, com exceção dos associados a limites de tráfego e limites operacionais" | Fato |
+| Dados Abertos sem limites operacionais | IN 615, 5.2 | "As APIs dos tipos Dados Abertos, de Serviços (como de Iniciação de Pagamento) e de Segurança não podem ter restrições de limites operacionais." | Fato |
 | Webhook excluído | IN 615, 5.3.2, III (inf. adicionais) | "esta subseção não se aplica às APIs de " Webhook "" | Fato |
 | Medição do consumidor | IN 615, 5.3.2, V (inf. adicionais) | "a medição do tempo de resposta de cada requisição deve iniciar no momento antes da requisição ser feita e deve terminar após o último byte ser recebido, antes de qualquer processamento" | Fato |
 | Vale o tempo do consumidor | IN 615, 5.3.2, VI (inf. adicionais) | "o valor do tempo de resposta a ser considerado para uma requisição é o valor reportado pelo consumidor da API" | Fato |
@@ -85,3 +86,4 @@ Todo número da norma usado em código, modelo dbt, documento ou painel vem dest
 ## Conferência
 
 - 2026-10-10: os trechos das seções 1 a 5 foram conferidos por script (todo trecho entre aspas existe literalmente no texto; as paráfrases estão fora de aspas) contra `in615.txt` e `in706.txt` (busca do texto literal). O trecho de 2.1 da IN 706 foi completado (o laboratório o citava com omissão). Fato.
+- 2026-12-14: linha da IN 615, 5.2 acrescentada para o ADR-006; trecho conferido literalmente em `in615.txt`. Fato.

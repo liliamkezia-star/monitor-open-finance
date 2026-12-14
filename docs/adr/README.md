@@ -11,9 +11,9 @@ Toda decisão técnica relevante fica registrada aqui, com a fonte que a sustent
 | [ADR-003](ADR-003-timeout-do-coletor.md) | Timeout do coletor | Aceito | 2026-10-29 |
 | [ADR-004](ADR-004-consulta-ao-diretorio.md) | Consulta ao Diretório | Aceito | 2026-11-02 |
 | [ADR-005](ADR-005-lista-do-diretorio-que-encolhe.md) | Lista do Diretório que encolhe | Aceito | 2026-11-02 |
+| [ADR-006](ADR-006-indicadores.md) | Indicadores: disponibilidade pelo status, conformidade pelo corpo | Aceito | 2026-12-14 |
 
 ADRs já previstos (ainda não abertos):
-- M1: dois indicadores separados — disponibilidade pelo status code (IN 615, 5.4.1) e conformidade pelo corpo; tratamento de falhas sem status code.
 - M4: orquestrador (Airflow, condicionado à V-01).
 
 ## Regras
