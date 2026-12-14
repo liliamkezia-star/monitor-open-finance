@@ -5,8 +5,8 @@
 - **Marco:** M1 — Coletor local (M0 concluído em 2026-10-29, PR #7)
 - **Início do projeto:** 2026-10-12 (decisão da fase 07)
 - **Estudo:** 2026-10-12 a 2027-03-27, replanejado em 2026-12-07 depois da pausa (rastreador; endereço em `CLAUDE.local.md`). M1 previsto até 2026-12-16; v1.0 prevista para 2027-04-17 (replanejada em 2026-12-11).
-- **Última leitura do rastreador:** 2026-12-07 — tópicos 1 a 4 **dominados** (liberados em 17/10, 18/10, 22/10 e 24/10; revisão de memória em 07/12 com 18/20); tópicos 5 a 13 "não iniciado".
-- **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; comando `python -m coletor.diretorio`; ciclo `python -m coletor.ciclo` (coletor 0.2.0), que mede as 53 URLs de `personal-loans` a partir do cache; 111 testes sem rede. A2.3 (coletor 0.3.0, esquema 2): gzip descomprimido com `content_encoding` registrado, e `coletor_versao` com `-dirty` para código sem commit; 124 testes sem rede. V-09 em andamento (corpo de `personal-loans`, coleta de 14/12 a 20/12). Próximo: opção `--guardar-corpo` (V-09) e ADR-006 dos indicadores.
+- **Última leitura do rastreador:** 2026-12-14 — tópicos 1 a 4 **dominados** (liberados em 17/10, 18/10, 22/10 e 24/10; revisão de memória em 07/12 com 18/20); tópicos 5 a 13 "não iniciado".
+- **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; comando `python -m coletor.diretorio`; ciclo `python -m coletor.ciclo` (coletor 0.2.0), que mede as 53 URLs de `personal-loans` a partir do cache; 111 testes sem rede. A2.3 (coletor 0.3.0, esquema 2): gzip descomprimido com `content_encoding` registrado, e `coletor_versao` com `-dirty` para código sem commit; 124 testes sem rede. V-09 em andamento (corpo de `personal-loans`, coleta de 14/12 a 20/12), com a opção `--guardar-corpo`. Correções da auditoria (coletor 0.3.1; 133 testes sem rede). ADR-006 (indicadores) aceito. Próximo: A2.4 e A2.5 (grade de 15 min, lacunas e 429).
 
 ## M0 — checklist do "pronto"
 
@@ -64,6 +64,14 @@ Saídas da V-03 e da V-06, para não se perderem até o M1 (decisão final no AD
 ## Diário
 
 Entradas curtas, mais recente no topo: data · o que foi feito · o que ficou · próximo passo · tópicos usados.
+
+### 2026-12-14
+- **Feito:** ADR-006 aceito (indicadores: disponibilidade pela regra literal da IN 615, 5.4.1, sobre o `status`; `timeout` e `falha_conexao` fora da conta, com a taxa de medições sem resposta publicada ao lado; `erro_coletor` como lacuna; conformidade do M1 = JSON válido entre os 2xx; p95 com o `timeout` ordenado como "acima de 15 s"); dicionário (pontos 3, 13 e 15) e `sla.md` atualizados, com linha nova da IN 615, 5.2 (PR #21). V-09, dia 1: Diretório (106 organizações, 53 URLs) e 2 ciclos com corpos conferidos (52 de 52 hashes em cada); falha de TLS por certificado vencido do BCO MERCANTIL DO BRASIL nos 2 ciclos. Também de 12/12, depois da entrada daquele dia: `--guardar-corpo` (PR #19); auditoria do código com 5 correções (PR #20, coletor 0.3.1): um arquivo de corpos por ciclo (acrescentar ao arquivo do dia deixava ilegível o que viesse depois de um ciclo interrompido), limite de 10 MiB para todo corpo, 6 testes sem rede do prazo por fase (ADR-003), `User-Agent` com a versão, docstring; 133 testes.
+- **Desvio:** os 2 ciclos de 14/12 começaram com 12 min de intervalo (19h06 e 19h18): 2 requisições por endpoint em 12 min, acima de 1 a cada 15 min (ADR-002). Registrado na V-09; sem repetição. O A2.5 passa a impedir um ciclo a menos de 15 min do anterior.
+- **Autoria:** o Claude escreveu o ADR-006, as correções da auditoria, esta entrada e o registro da V-09; a pessoa desenvolvedora revisou, aceitou o ADR-006 e rodou os ciclos.
+- **Ficou:** V-09, dias 2 a 7 (1 ciclo de manhã e 1 à noite); A2.4 e A2.5; análise da V-09 em 21/12.
+- **Próximo passo:** A2.4 (15/12).
+- **Tópicos usados:** 1 (falha da resposta × falha do monitor) e 3 (testes sem rede com servidor local e dublês).
 
 ### 2026-12-12
 - **Feito:** V-09 aberta (`docs/validacoes/V-09_corpo-personal-loans.md`): 7 dias guardando o corpo de `personal-loans` para decidir o rumo "confiabilidade dos dados abertos de crédito"; critérios fixados antes da coleta (por URL com 200, taxa preenchida e coerente: seguir ≥ 70%, reduzir 40–70%, cortar < 40%); calendário A (coleta de 14/12 a 20/12; M1 deve atrasar cerca de 1 dia); v1.0 passa a 2027-04-17. A2.3: (1) resposta com gzip apesar do `identity` é descomprimida depois do `chunked`/`Content-Length`, com limite de 10 MiB, e o campo novo `content_encoding` registra o cabeçalho; gzip quebrado ou outra codificação vira `corpo_invalido` em 2xx (dicionário, ponto 16; coletor 0.3.0, esquema 2); (2) 2xx sem corpo: registro sem mudança, contagem para o ADR-006 (ponto 13); (3) JSON fora de UTF-8: mantido, conferir na V-09 (ponto 12); (4) `coletor_versao` termina em `-dirty` quando `coletor/` tem mudança sem commit. 13 testes novos, 124 no total.
