@@ -6,11 +6,12 @@ import json
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 from coletor import ciclo
+from coletor.coletor import ciclo_de, formatar_utc
 
 URL_A = "https://a.com.br/open-banking/opendata-loans/v1/personal-loans"
 URL_B = "https://b.com.br/open-banking/opendata-loans/v1/personal-loans"
@@ -158,6 +159,25 @@ class TestMedirCiclo(unittest.TestCase):
         self.assertEqual(self.pausas, [ciclo.PAUSA_S, ciclo.PAUSA_S])
         self.assertEqual(medidas, [0, 1, 2])  # nenhuma pausa antes da primeira nem depois da última
 
+    def test_falha_nunca_e_repetida_no_mesmo_ciclo(self):
+        # ADR-002, decisão 4: uma tentativa por endpoint, mesmo depois de timeout, 5xx ou 429
+        url_d = "https://d.com.br/open-banking/opendata-loans/v1/personal-loans"
+        chamadas = []
+
+        def medir(url, ctx, prazo_s):
+            chamadas.append(url)
+            rede = rede_sucesso(datetime.now(timezone.utc))
+            if url == URL_A:
+                return None, {**rede, "categoria": "timeout", "fase_falha": "tcp",
+                              "tempo_total_ms": None}
+            status = {URL_B: b"503", URL_C: b"429", url_d: b"200"}[url]
+            return b"HTTP/1.1 " + status + b" X\r\n\r\n{}", rede
+
+        registros = self.rodar([alvo(URL_A), alvo(URL_B), alvo(URL_C), alvo(url_d)], medir)
+
+        self.assertEqual(chamadas, [URL_A, URL_B, URL_C, url_d])
+        self.assertEqual([r["status"] for r in registros], [None, 503, 429, 200])
+
     def test_mesmo_ciclo_utc_mesmo_depois_da_virada(self):
         # O ciclo começou às 12:14:30; a segunda medição já passa das 12:15
         instantes = iter([
@@ -262,6 +282,82 @@ class TestMainSemLista(unittest.TestCase):
         codigo, erro = self.rodar_main(json.dumps(cache))
         self.assertEqual(codigo, 1)
         self.assertIn("nenhuma URL", erro)
+
+
+class TestMotivoCedoDemais(unittest.TestCase):
+    # ADR-002: 1 requisição a cada 15 min por endpoint
+
+    def motivo(self, agora, *inicios, origem=1, lixo=""):
+        """Grava um ciclo de 2 medições por início, como o main grava, e pergunta em `agora`."""
+        with tempfile.TemporaryDirectory() as pasta:
+            for inicio in inicios:
+                with (Path(pasta) / f"{inicio:%Y-%m-%d}.jsonl").open("a", encoding="utf-8") as saida:
+                    for instante in (inicio, inicio + timedelta(seconds=90)):
+                        saida.write(json.dumps({
+                            "ciclo_utc": formatar_utc(ciclo_de(inicio), timespec="seconds"),
+                            "timestamp_utc": formatar_utc(instante), "origem": 1}) + "\n")
+                    saida.write(lixo)
+            return ciclo.motivo_cedo_demais(Path(pasta), origem, agora)
+
+    def test_intervalo_conta_do_inicio_do_ultimo_ciclo(self):
+        # O caso real de 2026-12-14: 19h06 e 19h18, em blocos diferentes da grade
+        inicio = datetime(2026, 12, 14, 22, 6, 23, tzinfo=timezone.utc)
+        casos = [
+            (timedelta(minutes=12), True),
+            (timedelta(minutes=14) - timedelta(seconds=1), True),
+            (timedelta(minutes=14), False),
+            (timedelta(hours=8), False),
+            (timedelta(minutes=-5), True),  # relógio atrasado: na dúvida, não medir
+        ]
+        for passou, recusa in casos:
+            with self.subTest(passou=passou):
+                self.assertEqual(self.motivo(inicio + passou, inicio) is not None, recusa)
+
+    def test_mesmo_bloco_da_grade_e_recusado(self):
+        # 14 min 20 s depois, mas com o mesmo ciclo_utc: repetiria a chave natural
+        inicio = datetime(2026, 12, 14, 22, 0, 10, tzinfo=timezone.utc)
+        self.assertIn("22:00:00Z", self.motivo(inicio + timedelta(minutes=14, seconds=20), inicio))
+
+    def test_virada_do_dia_olha_o_arquivo_de_ontem(self):
+        ontem = datetime(2026, 12, 14, 23, 55, tzinfo=timezone.utc)
+        self.assertIsNotNone(self.motivo(ontem + timedelta(minutes=10), ontem))
+
+    def test_vale_o_ciclo_mais_recente(self):
+        antigo = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
+        recente = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        self.assertIsNotNone(self.motivo(recente + timedelta(minutes=5), antigo, recente))
+
+    def test_primeiro_ciclo_e_outra_origem_podem_rodar(self):
+        agora = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        self.assertIsNone(self.motivo(agora))
+        self.assertIsNone(self.motivo(agora + timedelta(minutes=5), agora, origem=2))
+
+    def test_linha_cortada_por_uma_queda_nao_impede_a_conferencia(self):
+        inicio = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        self.assertIsNotNone(
+            self.motivo(inicio + timedelta(minutes=5), inicio, lixo='{"esquema_versao": 2, "cic'))
+
+
+class TestMainCedoDemais(unittest.TestCase):
+
+    def test_sai_com_1_sem_medir(self):
+        agora = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as pasta:
+            pasta = Path(pasta)
+            cache = pasta / "participantes.json"
+            cache.write_text(json.dumps({"etag": None, "validada_em": agora.isoformat(),
+                                         "lista": [organizacao("org", URL_A)]}), encoding="utf-8")
+            (pasta / f"{agora:%Y-%m-%d}.jsonl").write_text(json.dumps({
+                "ciclo_utc": formatar_utc(ciclo_de(agora), timespec="seconds"),
+                "timestamp_utc": formatar_utc(agora), "origem": 1}) + "\n", encoding="utf-8")
+            erro = io.StringIO()
+            with mock.patch.object(ciclo.coletor, "PASTA_SAIDA", pasta), \
+                    mock.patch.object(ciclo, "medir_ciclo") as medir_ciclo, redirect_stderr(erro):
+                codigo = ciclo.main(["--origem", "1"], caminho_cache=cache)
+
+        self.assertEqual(codigo, 1)
+        medir_ciclo.assert_not_called()
+        self.assertIn("nada foi medido", erro.getvalue())
 
 
 class TestMainGuardarCorpo(unittest.TestCase):

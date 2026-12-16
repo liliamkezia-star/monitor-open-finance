@@ -8,7 +8,7 @@ Uso:
 
 Ainda sem a grade de 15 min (A2.5): cada execução é um ciclo.
 O ciclo só lê o cache e nunca chama o Diretório (ADR-004, decisão 1).
-Sai com 0 se mediu e com 1 se não há o que medir.
+Sai com 0 se mediu e com 1 se não há o que medir ou se é cedo demais (ADR-002).
 """
 
 import argparse
@@ -27,6 +27,8 @@ from coletor.diretorio import ARQUIVO_CACHE, ler_cache
 FAMILIA = "opendata-loans"
 ROTA = "/personal-loans"
 PAUSA_S = 1  # entre duas medições do ciclo (ADR-002, decisão 2)
+# 15 min (ADR-002, decisão 1) menos 1 de folga, para o atraso de um agendador não virar recusa
+INTERVALO_MINIMO = timedelta(minutes=14)
 # só avisa: a lista velha continua sendo medida (dicionário, ponto 14)
 IDADE_AVISO_LISTA = timedelta(days=2)
 PASTA_CORPOS = coletor.RAIZ_REPO / "data" / "validacoes" / "V-09"  # fora do git (data/)
@@ -68,6 +70,37 @@ def extrair_alvos(lista, familia=FAMILIA, rota=ROTA):
                             "versao_api": recurso.get("ApiVersion"),
                         }
     return sorted(alvos.values(), key=lambda alvo: alvo["url"])
+
+
+def motivo_cedo_demais(pasta, origem, inicio_ciclo):
+    """Por que um ciclo não pode começar em `inicio_ciclo`, ou None se pode (ADR-002).
+
+    Olha o último ciclo da origem nos arquivos de ontem e de hoje (UTC). O início dele é
+    a primeira medição gravada.
+    shortcut: dois comandos abertos no mesmo instante passam os dois, porque nenhum gravou
+    ainda; trocar por uma trava de arquivo quando um agendador disparar os ciclos (M4).
+    """
+    ultimo_ciclo, ultimo_inicio = "", None
+    for dia in (inicio_ciclo - timedelta(days=1), inicio_ciclo):
+        caminho = pasta / f"{dia:%Y-%m-%d}.jsonl"
+        if not caminho.exists():
+            continue
+        with caminho.open(encoding="utf-8", errors="replace") as linhas:
+            for linha in linhas:
+                try:
+                    registro = json.loads(linha)
+                except ValueError:  # linha cortada por uma queda no meio da gravação
+                    continue
+                if registro["origem"] == origem and registro["ciclo_utc"] > ultimo_ciclo:
+                    ultimo_ciclo, ultimo_inicio = registro["ciclo_utc"], registro["timestamp_utc"]
+    if ultimo_inicio is None:
+        return None
+
+    if ultimo_ciclo == coletor.formatar_utc(coletor.ciclo_de(inicio_ciclo), timespec="seconds"):
+        return f"o ciclo {ultimo_ciclo} já foi medido"  # repetiria a chave natural
+    if inicio_ciclo - datetime.fromisoformat(ultimo_inicio) < INTERVALO_MINIMO:
+        return f"o último ciclo começou em {ultimo_inicio}, há menos de 14 min"
+    return None
 
 
 def medir_um(alvo, origem, ctx, coletor_versao, inicio_ciclo, diretorio_etag, prazo_s, medir,
@@ -163,6 +196,11 @@ def main(argv=None, caminho_cache=ARQUIVO_CACHE):
     alvos = extrair_alvos(cache["lista"])
     if not alvos:
         print(f"nenhuma URL de {FAMILIA}{ROTA} na lista em cache", file=sys.stderr)
+        return 1
+
+    motivo = motivo_cedo_demais(coletor.PASTA_SAIDA, args.origem, inicio_ciclo)
+    if motivo:
+        print(f"cedo demais: {motivo}; nada foi medido", file=sys.stderr)
         return 1
 
     # fora do relógio das medições: carregar as raízes leva alguns milissegundos

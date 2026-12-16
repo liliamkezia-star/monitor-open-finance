@@ -121,13 +121,15 @@ Decididos pela pessoa desenvolvedora em 2026-12-12, antes do primeiro ciclo. **N
 
 ## Execução
 - **Data:** de 2026-12-14 a 2026-12-20 (em andamento).
-- **Quem:** a pessoa desenvolvedora roda os ciclos à mão, da origem 1; o Claude confere os arquivos.
+- **Quem:** ciclos rodados à mão, da origem 1, pela pessoa desenvolvedora ou pelo Claude a pedido dela (indicado por dia); o Claude confere os arquivos.
 - **Fonte(s):** `data/medicoes/AAAA-MM-DD.jsonl` e `data/validacoes/V-09/*.jsonl.gz` (fora do git).
 - **O que foi feito:** registro por dia (horário de Brasília); cada ciclo conferido: uma linha de corpo por registro com `corpo_sha256`, com o hash igual ao do registro.
 
 | Dia | Ciclos (`ciclo_utc`, início em Brasília) | Resultado | Corpos | Observação |
 |---|---|---|---|---|
 | 14/12 | `22:00Z` (19h06) e `22:15Z` (19h18) | 52 `sucesso` e 1 `falha_conexao` em cada | 52 + 52 linhas, hash conferido em todas; 52 respostas 200 com `interestRates` | **Desvio:** os 2 ciclos tiveram 12 min de intervalo, os dois à noite. Cada endpoint recebeu 2 requisições em 12 min, acima de 1 a cada 15 min (ADR-002); sem repetição. A falha é do BCO MERCANTIL DO BRASIL S.A., fase `tls`, "certificate has expired" nos 2 ciclos (indício de certificado vencido, do ponto de vista deste monitor). Diretório: 200, 106 organizações, 53 URLs da rota. Coletor `0.3.1+6d9e4d8` e `0.3.1+062912c`, sem `-dirty`. |
+| 15/12 | `14:00Z` (11h05) e `22:15Z` (19h18) | 52 `sucesso` e 1 `falha_conexao` em cada | 52 + 52 linhas, hash conferido em todas; 52 respostas 200 com `interestRates` em cada | BCO MERCANTIL DO BRASIL S.A., fase `tls`, "certificate has expired" nos 2 ciclos. Diretório: 200, 104 organizações, 53 URLs da rota. Coletor `0.3.1+b2ba66f`. Ciclos rodados pelo Claude, a pedido da pessoa desenvolvedora, no mesmo computador (origem 1). |
+| 16/12 | `10:30Z` (7h31) e `22:00Z` (19h04) | manhã: 52 `sucesso` e 1 `falha_conexao`; noite: 52 `sucesso` e 1 `timeout` | 52 + 52 linhas, hash conferido em todas; 52 respostas 200 com `interestRates` em cada | Manhã: BCO MERCANTIL DO BRASIL S.A., mesma falha (5 ciclos seguidos desde 14/12). Noite: o BCO MERCANTIL respondeu com `sucesso`; CREFISA S.A. CFI com `timeout` na fase `tcp`. Diretório: 200, 104 organizações, 53 URLs da rota. Coletor `0.3.1+b2ba66f`. Ciclos rodados pelo Claude, como em 15/12. |
 
 A partir de 15/12: 1 ciclo de manhã e 1 à noite, com horas de intervalo. Os dois ciclos de 14/12 entram na contagem dos critérios, mas quase não mostram mudança ao longo do dia (pergunta 4). — **Opinião**
 
