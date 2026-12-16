@@ -124,3 +124,8 @@ Uma linha por consulta diária (ADR-002), com o `timeout=60` do ADR-003, em `dat
     - Limitação conhecida: duas linhas `Content-Encoding` repetidas ficam só com a última; o resultado continua `corpo_invalido`, mas o campo mostra uma codificação só (**Fato**, pelo código). Um gzip vazio (`b""`) não dá erro e segue o ponto 13.
 
     **Decidido (2026-12-12): desenho e código da pessoa desenvolvedora; testes em `unittest` pelo Claude; coletor 0.3.0, esquema 2.**
+17. **Ciclo cedo demais.** Em 2026-12-14, dois ciclos rodados à mão começaram com 12 min de intervalo, acima de 1 requisição a cada 15 min por endpoint (**Fato**, V-09). Caíram em blocos diferentes da grade (`22:00Z` e `22:15Z`), então conferir só o `ciclo_utc` não teria evitado. Regra: antes de medir, o ciclo procura o último ciclo da mesma origem nos arquivos de ontem e de hoje (UTC) e se recusa a começar, com código de saída 1 e nenhuma requisição, se:
+    - o `ciclo_utc` já foi medido (repetiria a chave natural da seção 1); ou
+    - o último ciclo começou há menos de **14 min**. O minuto a menos é folga para o atraso de um agendador não virar recusa. — **Opinião**
+
+    A recusa não é registrada em arquivo: um comando repetido à mão não é lacuna. Limitação conhecida: dois comandos abertos no mesmo instante passam os dois, porque nenhum gravou ainda; a trava fica para o agendador (M4). O registro não muda (esquema 2).

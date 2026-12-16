@@ -6,7 +6,7 @@
 - **Início do projeto:** 2026-10-12 (decisão da fase 07)
 - **Estudo:** 2026-10-12 a 2027-03-27, replanejado em 2026-12-07 depois da pausa (rastreador; endereço em `CLAUDE.local.md`). M1 previsto até 2026-12-16; v1.0 prevista para 2027-04-17 (replanejada em 2026-12-11).
 - **Última leitura do rastreador:** 2026-12-14 — tópicos 1 a 4 **dominados** (liberados em 17/10, 18/10, 22/10 e 24/10; revisão de memória em 07/12 com 18/20); tópicos 5 a 13 "não iniciado".
-- **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; comando `python -m coletor.diretorio`; ciclo `python -m coletor.ciclo` (coletor 0.2.0), que mede as 53 URLs de `personal-loans` a partir do cache; 111 testes sem rede. A2.3 (coletor 0.3.0, esquema 2): gzip descomprimido com `content_encoding` registrado, e `coletor_versao` com `-dirty` para código sem commit; 124 testes sem rede. V-09 em andamento (corpo de `personal-loans`, coleta de 14/12 a 20/12), com a opção `--guardar-corpo`. Correções da auditoria (coletor 0.3.1; 133 testes sem rede). ADR-006 (indicadores) aceito. Próximo: A2.4 e A2.5 (grade de 15 min, lacunas e 429).
+- **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; comando `python -m coletor.diretorio`; ciclo `python -m coletor.ciclo` (coletor 0.2.0), que mede as 53 URLs de `personal-loans` a partir do cache; 111 testes sem rede. A2.3 (coletor 0.3.0, esquema 2): gzip descomprimido com `content_encoding` registrado, e `coletor_versao` com `-dirty` para código sem commit; 124 testes sem rede. V-09 em andamento (corpo de `personal-loans`, coleta de 14/12 a 20/12), com a opção `--guardar-corpo`. Correções da auditoria (coletor 0.3.1; 133 testes sem rede). ADR-006 (indicadores) aceito. A2.4: o ciclo se recusa a começar a menos de 14 min do anterior; 141 testes sem rede. Próximo: A2.5 (grade de 15 min e registro de lacunas).
 
 ## M0 — checklist do "pronto"
 
@@ -64,6 +64,14 @@ Saídas da V-03 e da V-06, para não se perderem até o M1 (decisão final no AD
 ## Diário
 
 Entradas curtas, mais recente no topo: data · o que foi feito · o que ficou · próximo passo · tópicos usados.
+
+### 2026-12-16
+- **Feito:** A2.4: antes de medir, o ciclo confere o último ciclo da mesma origem e sai com 1, sem nenhuma requisição, se o `ciclo_utc` já foi medido ou se passaram menos de 14 min (dicionário, ponto 17). 8 testes novos, um deles para a regra "uma falha nunca é repetida no mesmo ciclo" (ADR-002, decisão 4: timeout, 5xx e 429); 141 no total. V-09, dias 2 e 3: 4 ciclos com corpos conferidos, 6 de 14 no total. O BCO MERCANTIL DO BRASIL voltou a responder na noite de 16/12, depois de 5 ciclos seguidos com falha de certificado vencido; CREFISA com 1 `timeout` na fase `tcp`.
+- **Pausa:** 15/12 sem sessão de desenvolvimento, só a coleta da V-09. O A2.4, previsto para 15/12, foi feito em 16/12.
+- **Autoria:** o Claude escreveu o código, os testes e esta entrada, e rodou os ciclos de 15 e 16/12 a pedido da pessoa desenvolvedora, que revisa antes do commit.
+- **Ficou:** A2.5; V-09, dias 4 a 7; análise da V-09 em 21/12.
+- **Próximo passo:** A2.5 (grade de 15 min, ciclo atrasado que não sobrepõe o seguinte e registro de lacunas).
+- **Tópicos usados:** 1 (leitura defensiva de arquivo) e 3 (testes sem rede com arquivos temporários).
 
 ### 2026-12-14
 - **Feito:** ADR-006 aceito (indicadores: disponibilidade pela regra literal da IN 615, 5.4.1, sobre o `status`; `timeout` e `falha_conexao` fora da conta, com a taxa de medições sem resposta publicada ao lado; `erro_coletor` como lacuna; conformidade do M1 = JSON válido entre os 2xx; p95 com o `timeout` ordenado como "acima de 15 s"); dicionário (pontos 3, 13 e 15) e `sla.md` atualizados, com linha nova da IN 615, 5.2 (PR #21). V-09, dia 1: Diretório (106 organizações, 53 URLs) e 2 ciclos com corpos conferidos (52 de 52 hashes em cada); falha de TLS por certificado vencido do BCO MERCANTIL DO BRASIL nos 2 ciclos. Também de 12/12, depois da entrada daquele dia: `--guardar-corpo` (PR #19); auditoria do código com 5 correções (PR #20, coletor 0.3.1): um arquivo de corpos por ciclo (acrescentar ao arquivo do dia deixava ilegível o que viesse depois de um ciclo interrompido), limite de 10 MiB para todo corpo, 6 testes sem rede do prazo por fase (ADR-003), `User-Agent` com a versão, docstring; 133 testes.
