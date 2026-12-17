@@ -316,7 +316,14 @@ class TestMotivoCedoDemais(unittest.TestCase):
     def test_mesmo_bloco_da_grade_e_recusado(self):
         # 14 min 20 s depois, mas com o mesmo ciclo_utc: repetiria a chave natural
         inicio = datetime(2026, 12, 14, 22, 0, 10, tzinfo=timezone.utc)
-        self.assertIn("22:00:00Z", self.motivo(inicio + timedelta(minutes=14, seconds=20), inicio))
+        motivo, detalhe = self.motivo(inicio + timedelta(minutes=14, seconds=20), inicio)
+        self.assertEqual(motivo, ciclo.CICLO_JA_MEDIDO)  # na grade, não é lacuna
+        self.assertIn("22:00:00Z", detalhe)
+
+    def test_bloco_seguinte_cedo_demais_e_intervalo_curto(self):
+        inicio = datetime(2026, 12, 14, 22, 6, 23, tzinfo=timezone.utc)
+        motivo, _ = self.motivo(inicio + timedelta(minutes=12), inicio)
+        self.assertEqual(motivo, ciclo.INTERVALO_CURTO)  # na grade, é lacuna
 
     def test_virada_do_dia_olha_o_arquivo_de_ontem(self):
         ontem = datetime(2026, 12, 14, 23, 55, tzinfo=timezone.utc)
