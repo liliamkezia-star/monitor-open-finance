@@ -6,7 +6,7 @@ Uso:
     python -m coletor.ciclo --origem 1   # um ciclo
     python -m coletor.ciclo --origem 1 --guardar-corpo   # V-09: também grava os corpos
 
-Ainda sem a grade de 15 min (A2.5): cada execução é um ciclo.
+Cada execução é um ciclo; quem repete a cada 15 min é coletor/grade.py (A2.5).
 O ciclo só lê o cache e nunca chama o Diretório (ADR-004, decisão 1).
 Sai com 0 se mediu e com 1 se não há o que medir ou se é cedo demais (ADR-002).
 """
@@ -29,6 +29,10 @@ ROTA = "/personal-loans"
 PAUSA_S = 1  # entre duas medições do ciclo (ADR-002, decisão 2)
 # 15 min (ADR-002, decisão 1) menos 1 de folga, para o atraso de um agendador não virar recusa
 INTERVALO_MINIMO = timedelta(minutes=14)
+# Motivos de um ciclo que não aconteceu (dicionário, seção 2). CICLO_JA_MEDIDO não é lacuna.
+SEM_LISTA = "diretorio_indisponivel_sem_lista"
+INTERVALO_CURTO = "intervalo_minimo"
+CICLO_JA_MEDIDO = "ciclo_ja_medido"
 # só avisa: a lista velha continua sendo medida (dicionário, ponto 14)
 IDADE_AVISO_LISTA = timedelta(days=2)
 PASTA_CORPOS = coletor.RAIZ_REPO / "data" / "validacoes" / "V-09"  # fora do git (data/)
@@ -73,7 +77,7 @@ def extrair_alvos(lista, familia=FAMILIA, rota=ROTA):
 
 
 def motivo_cedo_demais(pasta, origem, inicio_ciclo):
-    """Por que um ciclo não pode começar em `inicio_ciclo`, ou None se pode (ADR-002).
+    """(motivo, detalhe) de por que um ciclo não pode começar, ou None se pode (ADR-002).
 
     Olha o último ciclo da origem nos arquivos de ontem e de hoje (UTC). O início dele é
     a primeira medição gravada.
@@ -97,9 +101,10 @@ def motivo_cedo_demais(pasta, origem, inicio_ciclo):
         return None
 
     if ultimo_ciclo == coletor.formatar_utc(coletor.ciclo_de(inicio_ciclo), timespec="seconds"):
-        return f"o ciclo {ultimo_ciclo} já foi medido"  # repetiria a chave natural
+        # repetiria a chave natural
+        return CICLO_JA_MEDIDO, f"o ciclo {ultimo_ciclo} já foi medido"
     if inicio_ciclo - datetime.fromisoformat(ultimo_inicio) < INTERVALO_MINIMO:
-        return f"o último ciclo começou em {ultimo_inicio}, há menos de 14 min"
+        return INTERVALO_CURTO, f"o último ciclo começou em {ultimo_inicio}, há menos de 14 min"
     return None
 
 
@@ -170,22 +175,14 @@ def medir_ciclo(alvos, origem, ctx, coletor_versao, inicio_ciclo, diretorio_etag
     return registros
 
 
-def main(argv=None, caminho_cache=ARQUIVO_CACHE):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--origem", type=int, choices=[1, 2, 3], required=True,
-                        help="1 = residencial no Brasil, 2 = nuvem no Brasil, 3 = exterior")
-    parser.add_argument("--prazo", type=float, default=coletor.PRAZO_S,
-                        help="prazo total em segundos (só para testar o timeout à mão)")
-    parser.add_argument("--guardar-corpo", action="store_true",
-                        help="V-09: grava também o corpo de cada resposta em data/validacoes/V-09/")
-    args = parser.parse_args(argv)
-
+def rodar_ciclo(origem, prazo_s=coletor.PRAZO_S, guardar_corpo=False, caminho_cache=ARQUIVO_CACHE):
+    """Roda um ciclo agora. Devolve None se mediu, ou o motivo de não ter medido."""
     cache = ler_cache(caminho_cache)
     if cache["lista"] is None:
         motivo = cache["problema"] or "o arquivo não existe"
         print(f"sem lista válida no cache ({motivo}); rode python -m coletor.diretorio",
               file=sys.stderr)
-        return 1
+        return SEM_LISTA
 
     inicio_ciclo = datetime.now(timezone.utc)
     idade = inicio_ciclo - datetime.fromisoformat(cache["validada_em"])
@@ -196,12 +193,13 @@ def main(argv=None, caminho_cache=ARQUIVO_CACHE):
     alvos = extrair_alvos(cache["lista"])
     if not alvos:
         print(f"nenhuma URL de {FAMILIA}{ROTA} na lista em cache", file=sys.stderr)
-        return 1
+        return SEM_LISTA
 
-    motivo = motivo_cedo_demais(coletor.PASTA_SAIDA, args.origem, inicio_ciclo)
-    if motivo:
-        print(f"cedo demais: {motivo}; nada foi medido", file=sys.stderr)
-        return 1
+    recusa = motivo_cedo_demais(coletor.PASTA_SAIDA, origem, inicio_ciclo)
+    if recusa:
+        motivo, detalhe = recusa
+        print(f"cedo demais: {detalhe}; nada foi medido", file=sys.stderr)
+        return motivo
 
     # fora do relógio das medições: carregar as raízes leva alguns milissegundos
     ctx = coletor.criar_contexto_tls(coletor.RAIZ_ICP, coletor.RAIZ_ICP_SHA256)
@@ -210,7 +208,7 @@ def main(argv=None, caminho_cache=ARQUIVO_CACHE):
     coletor.PASTA_SAIDA.mkdir(parents=True, exist_ok=True)
     caminho = coletor.PASTA_SAIDA / f"{inicio_ciclo:%Y-%m-%d}.jsonl"  # um arquivo por dia UTC
     caminho_corpos = None
-    if args.guardar_corpo:
+    if guardar_corpo:
         PASTA_CORPOS.mkdir(parents=True, exist_ok=True)
         # Um arquivo por ciclo: acrescentar ao arquivo do dia deixava tudo o que viesse
         # depois de um ciclo interrompido ilegível para o gzip.open (membro sem o fim).
@@ -223,8 +221,8 @@ def main(argv=None, caminho_cache=ARQUIVO_CACHE):
         gzip.open(caminho_corpos, "xt", encoding="utf-8", newline="\n")
         if caminho_corpos else nullcontext()
     ) as corpos:
-        registros = medir_ciclo(alvos, args.origem, ctx, coletor_versao, inicio_ciclo,
-                                cache["etag"], saida, args.prazo, saida_corpos=corpos)
+        registros = medir_ciclo(alvos, origem, ctx, coletor_versao, inicio_ciclo,
+                                cache["etag"], saida, prazo_s, saida_corpos=corpos)
 
     contagem = Counter(registro["categoria"] for registro in registros)
     print(f"\n{len(registros)} medições -> {caminho}")
@@ -232,7 +230,20 @@ def main(argv=None, caminho_cache=ARQUIVO_CACHE):
         print(f"corpos -> {caminho_corpos}")
     for categoria, total in contagem.most_common():
         print(f"{categoria:<14} {total}")
-    return 0
+    return None
+
+
+def main(argv=None, caminho_cache=ARQUIVO_CACHE):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--origem", type=int, choices=[1, 2, 3], required=True,
+                        help="1 = residencial no Brasil, 2 = nuvem no Brasil, 3 = exterior")
+    parser.add_argument("--prazo", type=float, default=coletor.PRAZO_S,
+                        help="prazo total em segundos (só para testar o timeout à mão)")
+    parser.add_argument("--guardar-corpo", action="store_true",
+                        help="V-09: grava também o corpo de cada resposta em data/validacoes/V-09/")
+    args = parser.parse_args(argv)
+    motivo = rodar_ciclo(args.origem, args.prazo, args.guardar_corpo, caminho_cache)
+    return 0 if motivo is None else 1
 
 
 if __name__ == "__main__":

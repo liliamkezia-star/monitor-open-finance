@@ -74,12 +74,14 @@ O corpo **não** é guardado, como na V-02 ("Registro"). Ficam só:
 
 Pelo ADR-002, um ciclo que não começa (porque o anterior atrasou ou o coletor estava parado) vira lacuna e nunca é preenchido. Fica num arquivo à parte, para não misturar "não medi" com "medi e falhou".
 
+Quem grava é a grade (`python -m coletor.grade --origem N`, a partir do A2.5), em `data/lacunas/AAAA-MM-DD.jsonl`, com o dia UTC do ciclo que não aconteceu. Uma linha JSON por horário perdido, UTF-8, fim de linha LF. Um ciclo rodado à mão (`python -m coletor.ciclo`) nunca grava lacuna. O tempo em que a grade está desligada também não vira lacuna no M1, porque desligar é o normal num computador pessoal; isso volta a ser decidido no M4, com a coleta 24/7. — **Opinião**
+
 | Campo | Tipo | Nulo | Exemplo | Regra |
 |---|---|---|---|---|
 | `esquema_versao` | inteiro | não | `1` | |
 | `ciclo_utc` | texto ISO 8601 | não | `"2026-10-30T12:30:00Z"` | Ciclo que não aconteceu |
 | `origem` | inteiro | não | `1` | |
-| `motivo` | texto (lista fechada) | não | `"ciclo_anterior_atrasado"` | `ciclo_anterior_atrasado`, `coletor_parado`, `diretorio_indisponivel_sem_lista` |
+| `motivo` | texto (lista fechada) | não | `"ciclo_anterior_atrasado"` | `ciclo_anterior_atrasado`: o ciclo anterior não terminou até este horário (ADR-002, decisão 3). `coletor_parado`: a grade só acordou mais de 30 s depois do horário (computador dormindo ou travado). `diretorio_indisponivel_sem_lista`: sem lista válida no cache, ou lista sem nenhuma URL da rota. `intervalo_minimo` (A2.5): recusado pela regra do ponto 17, porque o último ciclo começou há menos de 14 min. Um horário que já tem medição (ponto 17) não é lacuna |
 | `detectado_em_utc` | texto ISO 8601 | não | `"2026-10-30T12:31:10Z"` | Quando a lacuna foi percebida |
 
 ## 3. Registro da consulta ao Diretório
@@ -128,4 +130,4 @@ Uma linha por consulta diária (ADR-002), com o `timeout=60` do ADR-003, em `dat
     - o `ciclo_utc` já foi medido (repetiria a chave natural da seção 1); ou
     - o último ciclo começou há menos de **14 min**. O minuto a menos é folga para o atraso de um agendador não virar recusa. — **Opinião**
 
-    A recusa não é registrada em arquivo: um comando repetido à mão não é lacuna. Limitação conhecida: dois comandos abertos no mesmo instante passam os dois, porque nenhum gravou ainda; a trava fica para o agendador (M4). O registro não muda (esquema 2).
+    A recusa à mão não é registrada em arquivo: um comando repetido à mão não é lacuna. Na grade (A2.5), a recusa por menos de 14 min vira lacuna `intervalo_minimo` (seção 2), e a de um horário já medido não vira nada. Limitação conhecida: dois comandos abertos no mesmo instante passam os dois, porque nenhum gravou ainda; a trava fica para o agendador (M4). O registro não muda (esquema 2).
