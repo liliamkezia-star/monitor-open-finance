@@ -2,11 +2,11 @@
 
 ## Situação atual
 
-- **Marco:** M1 — Coletor local (M0 concluído em 2026-10-29, PR #7)
+- **Marco:** M1 — Coletor local, **concluído em 2026-12-18** (M0 concluído em 2026-10-29, PR #7). Próximo: M2 — Armazenamento, a partir de 2027-01-04 (depende do tópico 6).
 - **Início do projeto:** 2026-10-12 (decisão da fase 07)
 - **Estudo:** 2026-10-12 a 2027-03-27, replanejado em 2026-12-07 depois da pausa (rastreador; endereço em `CLAUDE.local.md`). M1 previsto até 2026-12-16; v1.0 prevista para 2027-04-17 (replanejada em 2026-12-11).
 - **Última leitura do rastreador:** 2026-12-14 — tópicos 1 a 4 **dominados** (liberados em 17/10, 18/10, 22/10 e 24/10; revisão de memória em 07/12 com 18/20); tópicos 5 a 13 "não iniciado".
-- **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; comando `python -m coletor.diretorio`; ciclo `python -m coletor.ciclo` (coletor 0.2.0), que mede as 53 URLs de `personal-loans` a partir do cache; 111 testes sem rede. A2.3 (coletor 0.3.0, esquema 2): gzip descomprimido com `content_encoding` registrado, e `coletor_versao` com `-dirty` para código sem commit; 124 testes sem rede. V-09 em andamento (corpo de `personal-loans`, coleta de 14/12 a 20/12), com a opção `--guardar-corpo`. Correções da auditoria (coletor 0.3.1; 133 testes sem rede). ADR-006 (indicadores) aceito. A2.4: o ciclo se recusa a começar a menos de 14 min do anterior. A2.5: grade de 15 min (`python -m coletor.grade`) com registro de lacunas; 150 testes sem rede. Próximo: conferir o "pronto" do M1 e rodar a grade por cerca de 1 hora.
+- **M1 até agora:** ADR-002 (frequência), ADR-003 (timeout), ADR-004 (consulta ao Diretório) e ADR-005 (lista que encolhe) aceitos; dicionário de dados v0; comando `python -m coletor.diretorio`; ciclo `python -m coletor.ciclo` (coletor 0.2.0), que mede as 53 URLs de `personal-loans` a partir do cache; 111 testes sem rede. A2.3 (coletor 0.3.0, esquema 2): gzip descomprimido com `content_encoding` registrado, e `coletor_versao` com `-dirty` para código sem commit; 124 testes sem rede. V-09 em andamento (corpo de `personal-loans`, coleta de 14/12 a 20/12), com a opção `--guardar-corpo`. Correções da auditoria (coletor 0.3.1; 133 testes sem rede). ADR-006 (indicadores) aceito. A2.4: o ciclo se recusa a começar a menos de 14 min do anterior. A2.5: grade de 15 min (`python -m coletor.grade`) com registro de lacunas; 150 testes sem rede. Grade testada em 18/12 (13 ciclos seguidos). Próximo: V-09 até 20/12 e análise em 21/12; M2 a partir de 04/01.
 
 ## M0 — checklist do "pronto"
 
@@ -27,12 +27,20 @@
 - [x] Revisão de todos os arquivos do M0 pela pessoa desenvolvedora (2026-10-29)
 - [x] `git init` e primeiro commit, sem segredos, feitos pela pessoa desenvolvedora (`52976fa`, 2026-10-10)
 
+## M1 — checklist do "pronto"
+
+- [x] Coleta local de 1 família (`personal-loans`) em todas as instituições do Diretório que publicam a rota: 53 URLs de 104 organizações (2026-12-18)
+- [x] Cada medição grava status, tempo total e as 5 fases, timestamp UTC e Brasília, origem, versão do coletor e da API e hash do corpo (dicionário de dados)
+- [x] Respeita o intervalo do ADR-002: recusa a menos de 14 min (A2.4) e grade de 15 min com registro de lacunas (A2.5); grade testada em 2026-12-18 com 13 ciclos seguidos
+- [x] ADR-006 dos indicadores aceito (2026-12-14): disponibilidade pelo status (IN 615, 5.4.1) e conformidade pelo corpo
+- [x] Testes sem rede cobrem timeout (por fase), erro de TLS, 4xx/5xx e "200 com corpo inválido": 150 testes em `unittest`, escolha da pessoa desenvolvedora (2026-12-12); o pytest roda esses testes sem mudança e entra no CI do M7
+
 ## Dependências de estudo por marco
 
 | Marco | Tópicos | Situação em 2026-10-31 |
 |---|---|---|
 | M0 | — | concluído |
-| M1 | 1, 2, 3 | liberado (1, 2 e 3 dominados) |
+| M1 | 1, 2, 3 | concluído (2026-12-18) |
 | M2 | 6 | bloqueado |
 | M3 | 4, 5 | bloqueado (4 dominado; 5 não iniciado) |
 | M4 | 7 | bloqueado (e condicionado à V-01) |
@@ -64,6 +72,14 @@ Saídas da V-03 e da V-06, para não se perderem até o M1 (decisão final no AD
 ## Diário
 
 Entradas curtas, mais recente no topo: data · o que foi feito · o que ficou · próximo passo · tópicos usados.
+
+### 2026-12-18
+- **Feito:** conferência do "pronto" do M1, item por item (checklist acima): **M1 concluído**. Primeiro teste real da grade (`python -m coletor.grade --origem 1`), das 10h15 às 13h30: 13 ciclos de 53 medições, cada um começando até 1,3 s depois do horário, e uma única lacuna, a esperada (`intervalo_minimo` às 10h15, porque o ciclo da V-09 tinha sido às 10h10). Primeiras respostas 5xx vistas pelo monitor: BCO DO NORDESTE DO BRASIL com 500 em 3 ciclos (12h00, 12h15 e 12h45) e ASA SCFI com 503 e página HTML no ciclo da noite; BCO LOSANGO com 400 às 13h30. São indícios de instabilidade do ponto de vista deste monitor, com amostra pequena demais para conclusão. V-09, dia 5: 2 ciclos, 11 de 14 no total.
+- **Decisão:** o critério "pytest sem rede" fica cumprido pelos testes em `unittest`: o pytest roda os mesmos testes, e entra no CI do M7.
+- **Autoria:** a pessoa desenvolvedora escreveu esta entrada e o checklist do M1, a partir do texto proposto pelo Claude; o Claude rodou os ciclos da V-09 e conferiu os arquivos.
+- **Ficou:** V-09, dias 6 e 7 (19 e 20/12); análise da V-09 em 21/12.
+- **Próximo passo:** V-09 até 20/12; M2 a partir de 04/01 (tópico 6).
+- **Tópicos usados:** 1 e 3 (conferência dos critérios contra o código e os testes).
 
 ### 2026-12-17
 - **Feito:** A2.5: comando `python -m coletor.grade --origem N`, que roda um ciclo em cada :00, :15, :30 e :45 UTC até o Ctrl+C. Nunca sobrepõe nem recupera: um horário perdido vira lacuna em `data/lacunas/` (`ciclo_anterior_atrasado`, `coletor_parado` com tolerância de 30 s, `diretorio_indisponivel_sem_lista` e o motivo novo `intervalo_minimo`; dicionário, seção 2). Uma segunda grade da mesma origem se recusa a ligar (trava por porta local, conferida com dois processos reais). O miolo do `main` do ciclo virou `rodar_ciclo`, que devolve o motivo de não ter medido. 9 testes novos, com relógio falso; 150 no total. V-09, dia 4: 2 ciclos com as 53 URLs em `sucesso`, 8 de 14 no total.
