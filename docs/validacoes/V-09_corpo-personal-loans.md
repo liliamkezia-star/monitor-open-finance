@@ -1,6 +1,6 @@
 # V-09 — O corpo de `personal-loans` traz taxas preenchidas, coerentes e que mudam?
 
-- **Status:** Em andamento (proposta aprovada e critérios fixados em 2026-12-12; coleta de 14/12 a 20/12)
+- **Status:** Coleta concluída (proposta aprovada e critérios fixados em 2026-12-12; 14 ciclos de 14/12 a 20/12); análise em andamento
 - **Prioridade:** Média
 - **Etapa / marco afetado:** M1 (coletor), ADR-006 (indicadores), M6 (conformidade); possível mudança de rumo depois da v1.0
 - **Origem da pendência:** chat de estudo, 11 e 12/12/2026; `docs/dicionario-de-dados.md`, seção 3, linha "O corpo **não** é guardado", e "Riscos", ponto 3 (a conformidade do M6 exige o corpo)
@@ -120,7 +120,7 @@ Decididos pela pessoa desenvolvedora em 2026-12-12, antes do primeiro ciclo. **N
 - A especificação 1.1.0 está em outro repositório, ainda `[VALIDAR]` como fonte oficial. A conformidade básica da pergunta 3 depende disso.
 
 ## Execução
-- **Data:** de 2026-12-14 a 2026-12-20 (em andamento).
+- **Data:** de 2026-12-14 a 2026-12-20 (coleta concluída: 14 ciclos).
 - **Quem:** ciclos rodados à mão, da origem 1, pela pessoa desenvolvedora ou pelo Claude a pedido dela (indicado por dia); o Claude confere os arquivos.
 - **Fonte(s):** `data/medicoes/AAAA-MM-DD.jsonl` e `data/validacoes/V-09/*.jsonl.gz` (fora do git).
 - **O que foi feito:** registro por dia (horário de Brasília); cada ciclo conferido: uma linha de corpo por registro com `corpo_sha256`, com o hash igual ao do registro.
@@ -132,8 +132,12 @@ Decididos pela pessoa desenvolvedora em 2026-12-12, antes do primeiro ciclo. **N
 | 16/12 | `10:30Z` (7h31) e `22:00Z` (19h04) | manhã: 52 `sucesso` e 1 `falha_conexao`; noite: 52 `sucesso` e 1 `timeout` | 52 + 52 linhas, hash conferido em todas; 52 respostas 200 com `interestRates` em cada | Manhã: BCO MERCANTIL DO BRASIL S.A., mesma falha (5 ciclos seguidos desde 14/12). Noite: o BCO MERCANTIL respondeu com `sucesso`; CREFISA S.A. CFI com `timeout` na fase `tcp`. Diretório: 200, 104 organizações, 53 URLs da rota. Coletor `0.3.1+b2ba66f`. Ciclos rodados pelo Claude, como em 15/12. |
 | 17/12 | `13:30Z` (10h41) e `22:15Z` (19h21) | 53 `sucesso` em cada | 53 + 53 linhas, hash conferido em todas; 53 respostas 200 com `interestRates` em cada | Primeiros ciclos da V-09 com as 53 URLs em `sucesso`: o BCO MERCANTIL DO BRASIL e a CREFISA responderam normalmente. Diretório: 200, 104 organizações, 53 URLs da rota. Coletor `0.3.1+d664fba`, já com a recusa do A2.4. Ciclos rodados pelo Claude, a pedido da pessoa desenvolvedora. |
 | 18/12 | `13:00Z` (10h10) e `21:00Z` (18h11) | manhã: 53 `sucesso`; noite: 52 `sucesso` e 1 `5xx` | 53 + 53 linhas, hash conferido em todas; 53 e 52 respostas 200 com `interestRates` | Noite: ASA SOCIEDADE DE CREDITO FINANCIAMENTO E INVESTIMENTO S.A. com 503 e corpo HTML de 258.645 bytes, o primeiro 5xx da V-09. Entre os dois ciclos, a grade rodou 13 ciclos sem guardar corpo (A2.5). Diretório (noite): 200, 104 organizações, 53 URLs da rota. Coletor `0.3.1+f46662c`. Ciclos rodados pelo Claude, a pedido da pessoa desenvolvedora. |
+| 19/12 | `12:30Z` (9h41) e `23:30Z` (20h43) | 53 `sucesso` em cada | 53 + 53 linhas, hash conferido em todas; 53 respostas 200 com `interestRates` em cada | Diretório: 200, 104 organizações, 53 URLs da rota. Coletor `0.3.1+2e8449e`. Ciclo da manhã rodado pela pessoa desenvolvedora; o da noite, pelo Claude, a pedido dela. |
+| 20/12 | `14:15Z` (11h18) e `21:00Z` (18h04) | 53 `sucesso` em cada | 53 + 53 linhas, hash conferido em todas; 53 respostas 200 com `interestRates` em cada | Último dia da coleta: 14 ciclos no total, 2 por dia de 14/12 a 20/12. Diretório: 200, 104 organizações, 53 URLs da rota. Coletor `0.3.1+2e8449e`. Ciclos rodados pelo Claude, a pedido da pessoa desenvolvedora. |
 
 A partir de 15/12: 1 ciclo de manhã e 1 à noite, com horas de intervalo. Os dois ciclos de 14/12 entram na contagem dos critérios, mas quase não mostram mudança ao longo do dia (pergunta 4). — **Opinião**
+
+A pasta `data/validacoes/V-09/` tem também o arquivo `2026-12-12.jsonl.gz`, do teste do código em 12/12, anterior ao protocolo. Ele não entra na análise: os 14 ciclos são os 14 arquivos `AAAA-MM-DDTHHMMSSZ.jsonl.gz` de 14/12 a 20/12. — **Fato**
 
 ## Resultado
 — (pendente)
