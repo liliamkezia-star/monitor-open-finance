@@ -97,6 +97,28 @@ Decididos pela pessoa desenvolvedora em 2026-12-12, antes do primeiro ciclo. **N
 - **SCD2 e frescor:** se `data` não mudar em ≥ 90% das URLs nos 7 dias, o histórico de taxas fica para depois, e o frescor (há quanto tempo o dado não muda) vira o achado. Uma semana pode ser curta demais para concluir isso.
 - **Tamanho:** bem abaixo de 1 GB por ano por família, com gzip, guardar não é problema. Se passar disso, o ADR decide guardar só `data` normalizado ou uma amostra.
 
+### Régua da taxa válida (fixada em 2026-12-21, antes de abrir os corpos)
+
+**Fonte:** especificação `opendata-loans` 1.0.1 (repositório `openapi`, commit `9116cf0`) e 1.1.0 (repositório `api-opendata-loans`, commit `bce8d25`), com o SHA-256 conferido contra `docs/especificacoes/VERSOES.md` em 2026-12-21. As duas versões têm o mesmo esquema de `personal-loans`. A única diferença entre os arquivos é o padrão do CNPJ, que na 1.1.0 aceita letras (`^[0-9A-Z]{12}[0-9]{2}$`). — **Fato** (comparação dos dois arquivos, 2026-12-21)
+
+**O que a especificação diz** — **Fato** (mesmos arquivos):
+- `data` tem pelo menos 1 item. Cada item exige `interestRates`, com 1 a 20 itens.
+- Cada item de `interestRates` exige `referentialRateIndexer`, `rate`, `minimumRate`, `maximumRate` e `applications`. `applications` tem exatamente 4 faixas (`1_FAIXA` a `4_FAIXA`), cada uma com `indexer.rate` (mediana da taxa pré-fixada na faixa) e `customers.rate` (percentual de clientes na faixa).
+- Todas as taxas são texto no padrão `^\d{1}\.\d{6}$`, em fração: `0.150000` = 15% e `1.000000` = 100%.
+- `minimumRate` e `maximumRate` são a taxa efetiva mínima e máxima "no mês de referência". O texto não diz se a taxa é ao mês ou ao ano.
+- Produto só pós-fixado: as 4 faixas trazem `indexer.rate` = `0.000000`, e o texto diz que `customers.rate` deve ser `1.000000`, sem deixar claro se em cada faixa ou no total.
+
+**Regras** — decididas pela pessoa desenvolvedora. Um item de `interestRates` passa quando:
+1. **Formato:** `rate`, `minimumRate`, `maximumRate` e todos os `indexer.rate` e `customers.rate` seguem o padrão `^\d{1}\.\d{6}$`.
+2. **Ordem:** `minimumRate` ≤ `maximumRate`.
+3. **Faixas:** `applications` tem 4 itens, com `1_FAIXA`, `2_FAIXA`, `3_FAIXA` e `4_FAIXA`, uma vez cada.
+4. **Clientes:** a soma de `customers.rate` nas 4 faixas fica entre 0,99 e 1,01. Exceção: se as 4 faixas têm `indexer.rate` = `0.000000` (produto só pós-fixado), esta regra não se aplica, porque o texto é ambíguo.
+5. **Preenchida:** `maximumRate` > 0. Taxa máxima zero não conta como taxa preenchida.
+
+Um item de `data[]` tem taxa válida quando **todos** os seus itens de `interestRates` passam. A URL tem taxa válida no ciclo quando pelo menos um item de `data[]` tem taxa válida (critério de 2026-12-12).
+
+**Só observação, fora da decisão:** medianas (`indexer.rate`) dentro de [`minimumRate`, `maximumRate`]; medianas crescentes da 1ª à 4ª faixa; respostas com mais de uma página (`meta.totalPages` > 1 ou `links.next` preenchido). A especificação não define essas relações. — **Inferência**
+
 ## Impacto no cronograma
 
 - **O M6 já está dentro da v1.0** (CLAUDE.md, seção 10: M6 vem antes do M7 e do M10). O que seria novo está **fora da v1.0** até um ADR: as regras de negócio além do esquema, o SCD2, o cruzamento com o Copom e o histórico do Diretório.
